@@ -1,0 +1,123 @@
+#!/bin/sh
+# rpcd backend for luci-app-yamabiko
+
+. /lib/functions.sh
+
+json_escape() {
+	printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/	/\\t/g' | tr '\n' ' '
+}
+
+port_listening() {
+	local listen="$1"
+	local port="${listen##*:}"
+	[ -n "$port" ] || return 1
+	local hex
+	hex="$(printf '%04X' "$port" 2>/dev/null)" || return 1
+	grep -qiE "^[[:space:]]*[0-9]+:[[:space:]]+[0-9A-F]+:${hex}[[:space:]]+[0-9A-F]+:0000[[:space:]]+0A" /proc/net/tcp /proc/net/tcp6 2>/dev/null
+}
+
+get_pid_for_cfg() {
+	local cfg="$1"
+	local p cmd
+	for p in /proc/[0-9]*; do
+		[ -r "$p/cmdline" ] || continue
+		cmd="$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)"
+		case "$cmd" in
+			*"yamabiko"*"$cfg"*)
+				echo "${p##*/}"
+				return 0
+				;;
+		esac
+	done
+	return 1
+}
+
+get_rss_kb() {
+	local pid="$1"
+	awk '/^VmRSS:/{print $2; exit}' "/proc/$pid/status" 2>/dev/null || echo 0
+}
+
+collect_status() {
+	config_load yamabiko
+	local enabled bin
+	config_get enabled main enabled "0"
+	config_get bin main binary "/usr/bin/yamabiko"
+
+	local bin_ok="false"
+	[ -x "$bin" ] && bin_ok="true"
+
+	local total_running=0
+	local total_enabled=0
+	local total_rss_kb=0
+	local first=1
+	local items=""
+
+	inspect_inst() {
+		local section="$1"
+		local ren name server socks_listen paths transport fec obfs look
+		config_get ren "$section" enabled "0"
+		config_get name "$section" name "$section"
+		config_get server "$section" server ""
+		config_get socks_listen "$section" socks_listen ""
+		config_get paths "$section" paths "4"
+		config_get transport "$section" transport "udp"
+		config_get fec "$section" fec "1"
+		config_get obfs "$section" obfs "1"
+		config_get look "$section" look ""
+
+		local safe_name
+		safe_name="$(printf '%s' "$name" | tr -cd 'A-Za-z0-9_.-')"
+		[ -n "$safe_name" ] || safe_name="$section"
+
+		local cfg="/var/etc/yamabiko/${safe_name}.toml"
+		local pid="" running="false" listening="false" rss_kb=0
+
+		if [ "$ren" = "1" ]; then
+			total_enabled=$((total_enabled + 1))
+		fi
+
+		if pid="$(get_pid_for_cfg "$cfg")"; then
+			running="true"
+			total_running=$((total_running + 1))
+			rss_kb="$(get_rss_kb "$pid")"
+			[ -z "$rss_kb" ] && rss_kb=0
+			total_rss_kb=$((total_rss_kb + rss_kb))
+			if port_listening "$socks_listen"; then
+				listening="true"
+			fi
+		fi
+
+		local sep=""
+		[ "$first" = "0" ] && sep=","
+		first=0
+		items="${items}${sep}{\"section\":\"$(json_escape "$section")\",\"name\":\"$(json_escape "$name")\",\"enabled\":$([ "$ren" = "1" ] && echo true || echo false),\"running\":${running},\"listening\":${listening},\"pid\":\"$(json_escape "$pid")\",\"rss_kb\":${rss_kb},\"socks_listen\":\"$(json_escape "$socks_listen")\",\"paths\":\"$(json_escape "$paths")\"}"
+	}
+
+	config_foreach inspect_inst instance
+
+	printf '{"enabled":%s,"binary_ok":%s,"running_count":%d,"enabled_count":%d,"total_rss_kb":%d,"instances":[%s]}\n' \
+		"$([ "$enabled" = "1" ] && echo true || echo false)" \
+		"$bin_ok" \
+		"$total_running" \
+		"$total_enabled" \
+		"$total_rss_kb" \
+		"$items"
+}
+
+case "$1" in
+	list)
+		printf '{"status":{},"restart":{}}\n'
+		;;
+	call)
+		case "$2" in
+			status)
+				collect_status
+				;;
+			restart)
+				/etc/init.d/yamabiko restart >/dev/null 2>&1
+				sleep 2
+				collect_status
+				;;
+		esac
+		;;
+esac

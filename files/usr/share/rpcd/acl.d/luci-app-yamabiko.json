@@ -1,0 +1,17 @@
+{
+	"luci-app-yamabiko": {
+		"description": "Grant access to Yamabiko (tsubasa) client management",
+		"read": {
+			"uci": [ "yamabiko" ],
+			"ubus": {
+				"luci.yamabiko": [ "status", "restart" ]
+			}
+		},
+		"write": {
+			"uci": [ "yamabiko" ],
+			"ubus": {
+				"luci.yamabiko": [ "restart" ]
+			}
+		}
+	}
+}
