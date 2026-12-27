@@ -6,7 +6,8 @@
 
 ## 核心特性
 
-- **多实例管理**：支持在 LuCI 网页端（**服务 → Yamabiko**）增删改查、单独启停多个 SOCKS5 隧道实例。
+- **多实例管理**：支持在 LuCI 网页端（**服务 → Yamabiko → 隧道实例**）增删改查、单独启停多个 SOCKS5 隧道实例。
+- **去中心化 Mesh 组网**（需 `yamabiko v313.05+`）：新增 **服务 → Yamabiko → Mesh 组网** 标签页，以纯 Mesh 适配器模式（`nodes = []`、`dns = []`）独立运行，不接管默认路由与 DNS，可与 `honk` / `dae` 等透明代理安全共存；支持粘贴 `tsubasa-join:...` 加入网络、一键创建新 Mesh、查看全网节点 RTT/丢包拓扑、编辑节点子网（`behind`）、签发邀请码与单服务共享码。
 - **完整参数支持**：服务端地址、预共享密码（密文隐藏）、SOCKS5 监听地址、并发路径数（`paths`）、传输模式（`udp` / `faketcp-auto` / `faketcp` / `auto`）、FEC 纠错、混淆（`obfs`）及 Chrome QUIC 伪装（`look = quic`）。
 - **实时状态监控**：顶部展示运行实例数与总内存占用，每条规则实时显示运行状态（`已就绪` / `握手中…` / `已禁用`）、PID、内存占用与并发路径数。
 - **原生 `procd` 托管**：配置存于 `/etc/config/yamabiko`（`chmod 600`），运行时自动生成 `/var/etc/yamabiko/<name>.toml`（`chmod 600`），进程异常自动拉起，保存并应用立即生效。
@@ -81,8 +82,9 @@ node_a_tsubasa: 'socks5://127.0.0.1:10808'
 # 重启全部实例
 /etc/init.d/yamabiko restart
 
-# 查看 RPC 实时状态
+# 查看隧道实例 / Mesh 实时状态
 ubus call luci.yamabiko status
+ubus call luci.yamabiko mesh_status
 
 # 查看运行日志
 logread | grep -i yamabiko | tail -n 30

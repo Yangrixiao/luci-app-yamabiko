@@ -1,0 +1,583 @@
+'use strict';
+'require view';
+'require form';
+'require uci';
+'require rpc';
+'require ui';
+
+var callMeshStatus = rpc.declare({
+	object: 'luci.yamabiko',
+	method: 'mesh_status'
+});
+
+var callRestart = rpc.declare({
+	object: 'luci.yamabiko',
+	method: 'restart'
+});
+
+var callMeshJoin = rpc.declare({
+	object: 'luci.yamabiko',
+	method: 'mesh_join',
+	params: [ 'line', 'name' ]
+});
+
+var callMeshNew = rpc.declare({
+	object: 'luci.yamabiko',
+	method: 'mesh_new',
+	params: [ 'name' ]
+});
+
+var callMeshLeave = rpc.declare({
+	object: 'luci.yamabiko',
+	method: 'mesh_leave',
+	params: [ 'shared' ]
+});
+
+var callMeshAsk = rpc.declare({
+	object: 'luci.yamabiko',
+	method: 'mesh_ask',
+	params: [ 'payload' ]
+});
+
+function renderBadge(text, bg, fg) {
+	return E('span', {
+		style: 'display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:600;margin-right:6px;background:' + bg + ';color:' + (fg || '#fff') + ';'
+	}, text);
+}
+
+function formatMem(kb) {
+	if (!kb || kb <= 0) return '0 MB';
+	return (kb / 1024).toFixed(1) + ' MB';
+}
+
+function copyText(text) {
+	if (navigator.clipboard && navigator.clipboard.writeText) {
+		return navigator.clipboard.writeText(text).then(function() {
+			ui.addNotification(null, E('p', '已复制到剪贴板'), 'info');
+		}).catch(function() {
+			window.prompt('请手动复制:', text);
+		});
+	}
+	window.prompt('请手动复制:', text);
+}
+
+function showResultModal(title, desc, value) {
+	var ta = E('textarea', {
+		'readonly': 'readonly',
+		'rows': 4,
+		'style': 'width:100%;font-family:monospace;font-size:12px;margin:8px 0;padding:8px;box-sizing:border-box;'
+	}, value);
+	ui.showModal(title, [
+		E('p', {}, desc),
+		ta,
+		E('div', { 'class': 'right' }, [
+			E('button', {
+				'class': 'btn cbi-button cbi-button-action',
+				'style': 'margin-right:8px;',
+				'click': function() { copyText(value); }
+			}, '复制'),
+			E('button', {
+				'class': 'btn cbi-button',
+				'click': ui.hideModal
+			}, '关闭')
+		])
+	]);
+}
+
+function stateBadge(st) {
+	switch (st) {
+		case 'in':     return renderBadge('已入网', '#2e7d32');
+		case 'coming': return renderBadge('正在握手入网…', '#ed6c02');
+		case 'off':    return renderBadge('未加入网络', '#607d8b');
+		case 'out':    return renderBadge('已被移出网络', '#d32f2f');
+		case 'late':   return renderBadge('邀请已过期/失效', '#d32f2f');
+		case 'none':   return renderBadge('适配器未就绪', '#d32f2f');
+		default:       return renderBadge(st || '未知', '#9e9e9e');
+	}
+}
+
+function renderHeader(data, onRefresh, onRestart) {
+	var badges = [];
+	var mesh = data.mesh || null;
+
+	if (!data.binary_ok) {
+		badges.push(renderBadge('未找到 yamabiko 二进制', '#d32f2f'));
+	} else if (!data.main_enabled || !data.mesh_enabled) {
+		badges.push(renderBadge('Mesh 未启用', '#9e9e9e'));
+	} else if (data.running && data.sock_ready) {
+		badges.push(renderBadge('守护进程运行中 (PID ' + data.pid + ')', '#2e7d32'));
+		badges.push(renderBadge('内存: ' + formatMem(data.rss_kb), '#1565c0'));
+		if (mesh && mesh.state) {
+			badges.push(stateBadge(mesh.state));
+		}
+	} else if (data.running) {
+		badges.push(renderBadge('启动中…', '#ed6c02'));
+	} else {
+		badges.push(renderBadge('未运行', '#d32f2f'));
+	}
+
+	var selfNode = null;
+	if (mesh && Array.isArray(mesh.nodes) && mesh.self) {
+		for (var i = 0; i < mesh.nodes.length; i++) {
+			if (mesh.nodes[i].id === mesh.self) {
+				selfNode = mesh.nodes[i];
+				break;
+			}
+		}
+	}
+	if (selfNode) {
+		badges.push(renderBadge('本机: ' + selfNode.name + ' (' + (selfNode.inside || '-') + ')', '#00695c'));
+	}
+
+	var btns = [
+		E('button', {
+			'class': 'btn cbi-button',
+			'style': 'margin-right:8px;',
+			'click': ui.createHandlerFn(this, onRefresh)
+		}, '刷新状态'),
+		E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': ui.createHandlerFn(this, onRestart)
+		}, '重启 Yamabiko')
+	];
+
+	return E('div', {
+		'class': 'cbi-section',
+		'style': 'padding:12px 16px;margin-bottom:14px;'
+	}, [
+		E('div', {
+			'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;'
+		}, [
+			E('div', {}, badges),
+			E('div', {}, btns)
+		])
+	]);
+}
+
+function renderJoinCreateCard(onReload) {
+	var joinNameInput = E('input', {
+		'type': 'text',
+		'class': 'cbi-input-text',
+		'placeholder': '本机名称（可选，如 owrt）',
+		'style': 'width:220px;margin-right:8px;margin-bottom:8px;'
+	});
+	var joinLineInput = E('textarea', {
+		'rows': 3,
+		'class': 'cbi-input-textarea',
+		'placeholder': '粘贴 tsubasa-join:... 或 tsubasa-share:... 邀请码',
+		'style': 'width:100%;font-family:monospace;font-size:12px;box-sizing:border-box;margin-bottom:8px;'
+	});
+	var joinBtn = E('button', {
+		'class': 'btn cbi-button cbi-button-positive',
+		'click': ui.createHandlerFn(this, function() {
+			var line = (joinLineInput.value || '').trim();
+			var name = (joinNameInput.value || '').trim();
+			if (!line) {
+				ui.addNotification(null, E('p', '请先粘贴邀请码'), 'warning');
+				return;
+			}
+			return callMeshJoin(line, name).then(function(res) {
+				if (res && res.ok) {
+					ui.addNotification(null, E('p', '已提交入网请求，正在同步节点拓扑…'), 'info');
+					setTimeout(onReload, 1500);
+				} else {
+					ui.addNotification(null, E('p', '加入失败: ' + ((res && res.error) || '未知错误')), 'error');
+				}
+			});
+		})
+	}, '加入 Mesh 网络');
+
+	var newNameInput = E('input', {
+		'type': 'text',
+		'class': 'cbi-input-text',
+		'placeholder': '首个节点名称（如 owrt）',
+		'style': 'width:220px;margin-right:8px;'
+	});
+	var newBtn = E('button', {
+		'class': 'btn cbi-button cbi-button-action',
+		'click': ui.createHandlerFn(this, function() {
+			var name = (newNameInput.value || '').trim() || 'router';
+			return callMeshNew(name).then(function(res) {
+				if (res && res.ok && res.data && res.data.key) {
+					showResultModal(
+						'新 Mesh 网络已创建',
+						'请务必妥善保存以下网络主密钥（Owner Key），仅显示这一次，不会保存在设备中：',
+						res.data.key
+					);
+					setTimeout(onReload, 1500);
+				} else {
+					ui.addNotification(null, E('p', '创建失败: ' + ((res && res.error) || '未知错误')), 'error');
+				}
+			});
+		})
+	}, '创建新 Mesh 网络');
+
+	return E('div', { 'class': 'cbi-section', 'style': 'padding:14px 16px;' }, [
+		E('h3', {}, '加入或创建 Mesh 网络'),
+		E('div', { 'style': 'margin-bottom:16px;' }, [
+			E('div', { 'style': 'font-weight:600;margin-bottom:6px;' }, '方式一：粘贴邀请码加入现有 Mesh'),
+			joinNameInput,
+			joinLineInput,
+			joinBtn
+		]),
+		E('hr', { 'style': 'margin:14px 0;opacity:0.25;' }),
+		E('div', {}, [
+			E('div', { 'style': 'font-weight:600;margin-bottom:6px;' }, '方式二：以本路由器为首个节点创建新 Mesh'),
+			E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;' }, [
+				newNameInput,
+				newBtn
+			])
+		])
+	]);
+}
+
+function buildLinkMap(mesh) {
+	var map = {};
+	if (!mesh || !Array.isArray(mesh.nodes) || !mesh.self) return map;
+	for (var i = 0; i < mesh.nodes.length; i++) {
+		if (mesh.nodes[i].id === mesh.self && Array.isArray(mesh.nodes[i].links)) {
+			var links = mesh.nodes[i].links;
+			for (var j = 0; j < links.length; j++) {
+				map[links[j].to] = links[j];
+			}
+		}
+	}
+	return map;
+}
+
+function openEditNodeModal(node, onReload) {
+	var nameInput = E('input', {
+		'type': 'text',
+		'class': 'cbi-input-text',
+		'value': node.name || '',
+		'style': 'width:100%;margin-bottom:10px;box-sizing:border-box;'
+	});
+	var behindInput = E('input', {
+		'type': 'text',
+		'class': 'cbi-input-text',
+		'value': (node.behind || []).join(', '),
+		'placeholder': '如: 10.0.0.0/24（多个用逗号分隔，留空清除）',
+		'style': 'width:100%;margin-bottom:10px;box-sizing:border-box;'
+	});
+	var keyInput = E('input', {
+		'type': 'password',
+		'class': 'cbi-input-text',
+		'placeholder': 'Owner Key（仅修改更高权限节点时需要）',
+		'style': 'width:100%;margin-bottom:10px;box-sizing:border-box;'
+	});
+
+	ui.showModal('编辑节点: ' + node.name, [
+		E('div', {}, [
+			E('label', { 'style': 'display:block;font-weight:600;margin-bottom:4px;' }, '节点名称'),
+			nameInput,
+			E('label', { 'style': 'display:block;font-weight:600;margin-bottom:4px;' }, '宣告子网 (behind)'),
+			behindInput,
+			E('label', { 'style': 'display:block;font-weight:600;margin-bottom:4px;' }, 'Owner Key（可选）'),
+			keyInput
+		]),
+		E('div', { 'class': 'right' }, [
+			E('button', {
+				'class': 'btn cbi-button',
+				'style': 'margin-right:8px;',
+				'click': ui.hideModal
+			}, '取消'),
+			E('button', {
+				'class': 'btn cbi-button cbi-button-positive',
+				'click': function() {
+					var behindRaw = (behindInput.value || '').trim();
+					var behindArr = behindRaw ? behindRaw.split(',').map(function(s) { return s.trim(); }).filter(Boolean) : [];
+					var ask = {
+						Do: 'change',
+						Who: node.id,
+						Name: (nameInput.value || '').trim(),
+						Behind: behindArr
+					};
+					var k = (keyInput.value || '').trim();
+					if (k) ask.Key = k;
+					return callMeshAsk(JSON.stringify(ask)).then(function(res) {
+						ui.hideModal();
+						if (res && res.ok) {
+							ui.addNotification(null, E('p', '节点设置已更新'), 'info');
+							setTimeout(onReload, 1000);
+						} else {
+							ui.addNotification(null, E('p', '更新失败: ' + ((res && res.error) || '未知错误')), 'error');
+						}
+					});
+				}
+			}, '保存')
+		])
+	]);
+}
+
+function renderMeshDashboard(mesh, onReload) {
+	var nodes = Array.isArray(mesh.nodes) ? mesh.nodes : [];
+	var linkMap = buildLinkMap(mesh);
+	var selfId = mesh.self || '';
+
+	var rows = [
+		E('tr', { 'class': 'tr table-titles' }, [
+			E('th', { 'class': 'th' }, '节点名称'),
+			E('th', { 'class': 'th' }, 'Mesh 内网 IP'),
+			E('th', { 'class': 'th' }, '权限'),
+			E('th', { 'class': 'th' }, '宣告子网'),
+			E('th', { 'class': 'th' }, '链路状态'),
+			E('th', { 'class': 'th' }, '版本 / 入口'),
+			E('th', { 'class': 'th right' }, '操作')
+		])
+	];
+
+	for (var i = 0; i < nodes.length; i++) {
+		(function(node) {
+			var isSelf = (node.id === selfId);
+			var link = linkMap[node.id];
+			var linkEl;
+			if (isSelf) {
+				linkEl = E('span', { 'style': 'color:#2e7d32;font-weight:600;' }, '本机');
+			} else if (link) {
+				var rtt = (typeof link.rtt_ms === 'number') ? link.rtt_ms.toFixed(1) + ' ms' : '-';
+				var loss = (typeof link.loss === 'number') ? (link.loss * 100).toFixed(1) + '%' : '0%';
+				var viaTxt = link.by ? ('经 ' + link.by) : '直连';
+				linkEl = E('div', {}, [
+					E('span', { 'style': 'font-weight:600;' }, rtt),
+					E('span', { 'style': 'font-size:12px;opacity:0.75;margin-left:6px;' }, '丢包 ' + loss + ' · ' + viaTxt)
+				]);
+			} else {
+				linkEl = E('span', { 'style': 'opacity:0.6;' }, '待探测');
+			}
+
+			var nameCell = [ E('strong', {}, node.name || node.id.slice(0, 8)) ];
+			if (isSelf) nameCell.push(E('span', { 'style': 'margin-left:6px;' }, [ renderBadge('本机', '#00695c') ]));
+			if (node.guest) nameCell.push(E('span', { 'style': 'margin-left:4px;' }, [ renderBadge('访客', '#6a1b9a') ]));
+
+			var atList = Array.isArray(node.at) ? node.at : [];
+			var atText = atList.slice(0, 2).join(', ') + (atList.length > 2 ? ' …' : '');
+
+			var actions = [
+				E('button', {
+					'class': 'btn cbi-button',
+					'style': 'margin-right:4px;',
+					'click': function() { openEditNodeModal(node, onReload); }
+				}, '编辑')
+			];
+			if (!isSelf) {
+				actions.push(E('button', {
+					'class': 'btn cbi-button cbi-button-remove',
+					'click': function() {
+						if (!window.confirm('确认将节点 "' + node.name + '" 移出 Mesh 网络？')) return;
+						return callMeshAsk(JSON.stringify({ Do: 'out', Who: node.id })).then(function(res) {
+							if (res && res.ok) {
+								ui.addNotification(null, E('p', '已移出节点 ' + node.name), 'info');
+								setTimeout(onReload, 1000);
+							} else {
+								ui.addNotification(null, E('p', '移出失败: ' + ((res && res.error) || '权限不足或出错')), 'error');
+							}
+						});
+					}
+				}, '移出'));
+			}
+
+			rows.push(E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td' }, nameCell),
+				E('td', { 'class': 'td', 'style': 'font-family:monospace;' }, node.inside || '-'),
+				E('td', { 'class': 'td', 'style': 'font-size:12px;' }, node.can || '-'),
+				E('td', { 'class': 'td', 'style': 'font-family:monospace;font-size:12px;' }, (node.behind && node.behind.length) ? node.behind.join(', ') : '-'),
+				E('td', { 'class': 'td' }, linkEl),
+				E('td', { 'class': 'td', 'style': 'font-size:12px;' }, [
+					E('div', {}, node.runs || '-'),
+					E('div', { 'style': 'opacity:0.7;font-family:monospace;' }, atText || '-')
+				]),
+				E('td', { 'class': 'td right' }, actions)
+			]));
+		})(nodes[i]);
+	}
+
+	// Invite / Share / Leave panel
+	var canSelect = E('select', { 'class': 'cbi-input-select', 'style': 'margin-right:8px;' }, [
+		E('option', { 'value': 'own' }, 'own（个人设备 / 管理员）'),
+		E('option', { 'value': 'server' }, 'server（中继 + 出口服务器）'),
+		E('option', { 'value': 'leave,open' }, 'leave,open（普通成员，无管理权）')
+	]);
+	var ownerKeyInput = E('input', {
+		'type': 'password',
+		'class': 'cbi-input-text',
+		'placeholder': 'Owner Key（本机无 admit 权限时填写）',
+		'style': 'width:260px;margin-right:8px;'
+	});
+	var inviteBtn = E('button', {
+		'class': 'btn cbi-button cbi-button-positive',
+		'click': ui.createHandlerFn(this, function() {
+			var ask = { Do: 'invite', Can: canSelect.value };
+			var k = (ownerKeyInput.value || '').trim();
+			if (k) ask.Key = k;
+			return callMeshAsk(JSON.stringify(ask)).then(function(res) {
+				if (res && res.ok && res.data && res.data.Line) {
+					showResultModal('一次性 Mesh 邀请码（24 小时有效）', '将以下邀请码粘贴到新设备的 yamabiko（Machines 页面）或 tsubasa-tun mesh join：', res.data.Line);
+				} else {
+					ui.addNotification(null, E('p', '签发失败: ' + ((res && res.error) || '未知错误')), 'error');
+				}
+			});
+		})
+	}, '签发邀请码');
+
+	var shareOfInput = E('input', {
+		'type': 'text',
+		'class': 'cbi-input-text',
+		'placeholder': '节点名（如 aks）',
+		'style': 'width:130px;margin-right:8px;'
+	});
+	var shareWhatInput = E('input', {
+		'type': 'text',
+		'class': 'cbi-input-text',
+		'placeholder': '端口或服务（如 8097 / udp:53 / *）',
+		'style': 'width:220px;margin-right:8px;'
+	});
+	var shareBtn = E('button', {
+		'class': 'btn cbi-button cbi-button-action',
+		'click': ui.createHandlerFn(this, function() {
+			var ofName = (shareOfInput.value || '').trim();
+			var what = (shareWhatInput.value || '').trim();
+			if (!ofName || !what) {
+				ui.addNotification(null, E('p', '请填写节点名和端口/服务'), 'warning');
+				return;
+			}
+			var ask = { Do: 'share', Only: [ { Of: ofName, What: what } ] };
+			var k = (ownerKeyInput.value || '').trim();
+			if (k) ask.Key = k;
+			return callMeshAsk(JSON.stringify(ask)).then(function(res) {
+				if (res && res.ok && res.data && res.data.Line) {
+					showResultModal('单服务共享码（24 小时有效）', '对方粘贴此共享码后仅可访问 ' + ofName + ':' + what + '：', res.data.Line);
+				} else {
+					ui.addNotification(null, E('p', '生成共享码失败: ' + ((res && res.error) || '未知错误')), 'error');
+				}
+			});
+		})
+	}, '生成单服务共享码');
+
+	var leaveBtn = E('button', {
+		'class': 'btn cbi-button cbi-button-remove',
+		'click': ui.createHandlerFn(this, function() {
+			if (!window.confirm('确认退出当前 Mesh 网络？退出后需重新通过邀请码加入。')) return;
+			return callMeshLeave('').then(function(res) {
+				if (res && res.ok) {
+					ui.addNotification(null, E('p', '已退出 Mesh 网络'), 'info');
+					setTimeout(onReload, 1000);
+				} else {
+					ui.addNotification(null, E('p', '退出失败: ' + ((res && res.error) || '未知错误')), 'error');
+				}
+			});
+		})
+	}, '退出当前 Mesh');
+
+	return E('div', {}, [
+		E('div', { 'class': 'cbi-section', 'style': 'padding:14px 16px;margin-bottom:14px;' }, [
+			E('h3', {}, '全网节点 (' + nodes.length + ')'),
+			E('table', { 'class': 'table cbi-section-table' }, rows)
+		]),
+		E('div', { 'class': 'cbi-section', 'style': 'padding:14px 16px;' }, [
+			E('h3', {}, '成员邀请与服务共享'),
+			E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px;' }, [
+				canSelect,
+				ownerKeyInput,
+				inviteBtn
+			]),
+			E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:14px;' }, [
+				shareOfInput,
+				shareWhatInput,
+				shareBtn
+			]),
+			E('hr', { 'style': 'margin:12px 0;opacity:0.25;' }),
+			E('div', { 'style': 'display:flex;justify-content:flex-end;' }, [ leaveBtn ])
+		])
+	]);
+}
+
+return view.extend({
+	load: function() {
+		return Promise.all([
+			uci.load('yamabiko'),
+			callMeshStatus().catch(function() {
+				return { main_enabled: false, mesh_enabled: false, binary_ok: false, running: false, sock_ready: false, mesh: null };
+			})
+		]);
+	},
+
+	render: function(data) {
+		var meshStatus = data[1] || {};
+		var reloadPage = function() { window.location.reload(); };
+
+		if (!uci.get('yamabiko', 'mesh')) {
+			uci.add('yamabiko', 'mesh', 'mesh');
+			uci.set('yamabiko', 'mesh', 'enabled', '0');
+			uci.set('yamabiko', 'mesh', 'tun_addr', '10.9.99.2/24');
+			uci.set('yamabiko', 'mesh', 'find', '1');
+		}
+
+		var m = new form.Map('yamabiko', 'Yamabiko Mesh 组网',
+			'以纯 Mesh 适配器模式（nodes = []，dns = []）将路由器加入 tsubasa 去中心化 Mesh 网络，不接管默认路由与 DNS，可与 honk / dae 等透明代理安全共存。');
+
+		var s = m.section(form.NamedSection, 'mesh', 'mesh', 'Mesh 守护进程设置');
+		s.addremove = false;
+		s.anonymous = false;
+
+		var o = s.option(form.Flag, 'enabled', '启用路由器 Mesh 节点');
+		o.rmempty = false;
+		o.default = '0';
+
+		o = s.option(form.Value, 'tun_addr', '本地 TUN 内网地址');
+		o.default = '10.9.99.2/24';
+		o.placeholder = '10.9.99.2/24';
+		o.rmempty = false;
+		o.description = '仅用于创建 Mesh 本地 TUN 接口，请避免与局域网或现有隧道网段冲突。';
+
+		o = s.option(form.Flag, 'find', '启用 NAT 穿透发现 (find)');
+		o.default = '1';
+		o.rmempty = false;
+
+		var doRestart = function() {
+			return callRestart().then(function() {
+				ui.addNotification(null, E('p', 'Yamabiko 服务已重启'), 'info');
+				setTimeout(reloadPage, 1000);
+			}).catch(function(err) {
+				ui.addNotification(null, E('p', '重启失败: ' + (err.message || err)), 'error');
+			});
+		};
+
+		var self = this;
+		return m.render().then(function(mapEl) {
+			var parts = [
+				renderHeader.call(self, meshStatus, reloadPage, doRestart),
+				mapEl
+			];
+
+			if (meshStatus.running && meshStatus.sock_ready && meshStatus.mesh) {
+				var st = meshStatus.mesh.state;
+				if (st === 'in' || st === 'coming') {
+					parts.push(renderMeshDashboard.call(self, meshStatus.mesh, reloadPage));
+				} else {
+					parts.push(renderJoinCreateCard.call(self, reloadPage));
+				}
+			} else if (meshStatus.mesh_enabled && !meshStatus.running) {
+				parts.push(E('div', { 'class': 'cbi-section', 'style': 'padding:12px 16px;color:#ed6c02;' },
+					'Mesh 已启用但进程尚未启动，请点击「保存并应用」或「重启 Yamabiko」。'));
+			} else if (!meshStatus.mesh_enabled) {
+				parts.push(E('div', { 'class': 'cbi-section', 'style': 'padding:12px 16px;opacity:0.8;' },
+					'开启上方「启用路由器 Mesh 节点」并点击「保存并应用」后，即可在此粘贴邀请码加入 Mesh 或创建新网络。'));
+			}
+
+			return E('div', {}, parts);
+		});
+	},
+
+	handleSaveApply: function(ev, mode) {
+		return this.handleSave(ev).then(function() {
+			return ui.changes.apply(mode == '0');
+		}).then(function() {
+			return callRestart();
+		}).then(function() {
+			ui.addNotification(null, E('p', 'Mesh 设置已保存并重启 Yamabiko'), 'info');
+			setTimeout(function() { window.location.reload(); }, 1000);
+		}).catch(function(err) {
+			ui.addNotification(null, E('p', '应用失败: ' + (err.message || err)), 'error');
+		});
+	}
+});

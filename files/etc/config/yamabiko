@@ -2,6 +2,11 @@ config global 'main'
 	option enabled '1'
 	option binary '/usr/bin/yamabiko'
 
+config mesh 'mesh'
+	option enabled '0'
+	option tun_addr '10.9.99.2/24'
+	option find '1'
+
 config instance 'example'
 	option enabled '0'
 	option name 'example'

@@ -1,16 +1,16 @@
 {
 	"luci-app-yamabiko": {
-		"description": "Grant access to Yamabiko (tsubasa) client management",
+		"description": "Grant access to Yamabiko (tsubasa) client and Mesh management",
 		"read": {
 			"uci": [ "yamabiko" ],
 			"ubus": {
-				"luci.yamabiko": [ "status", "restart" ]
+				"luci.yamabiko": [ "status", "mesh_status" ]
 			}
 		},
 		"write": {
 			"uci": [ "yamabiko" ],
 			"ubus": {
-				"luci.yamabiko": [ "restart" ]
+				"luci.yamabiko": [ "restart", "mesh_join", "mesh_new", "mesh_leave", "mesh_ask" ]
 			}
 		}
 	}

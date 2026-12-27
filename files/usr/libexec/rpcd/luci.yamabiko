@@ -2,6 +2,10 @@
 # rpcd backend for luci-app-yamabiko
 
 . /lib/functions.sh
+. /usr/share/libubox/jshn.sh
+
+MESH_CFG="/etc/yamabiko/mesh.toml"
+MESH_SOCK="/var/run/yamabiko-mesh.sock"
 
 json_escape() {
 	printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/	/\\t/g' | tr '\n' ' '
@@ -35,6 +39,90 @@ get_pid_for_cfg() {
 get_rss_kb() {
 	local pid="$1"
 	awk '/^VmRSS:/{print $2; exit}' "/proc/$pid/status" 2>/dev/null || echo 0
+}
+
+mesh_http_post() {
+	local endpoint="$1"
+	local body="$2"
+	if [ ! -S "$MESH_SOCK" ]; then
+		printf '{"ok":false,"error":"Mesh 守护进程未运行或控制套接字未就绪"}\n'
+		return 0
+	fi
+	local resp code payload
+	resp="$(printf '%s' "$body" | curl -sS --max-time 15 --unix-socket "$MESH_SOCK" \
+		-H 'Content-Type: application/json' \
+		-X POST --data-binary @- \
+		-w '\n%{http_code}' "http://localhost${endpoint}" 2>&1)"
+	code="$(printf '%s\n' "$resp" | tail -n1)"
+	payload="$(printf '%s\n' "$resp" | sed '$d')"
+	case "$code" in
+		2*)
+			if [ -z "$payload" ]; then
+				payload='{}'
+			fi
+			case "$payload" in
+				'{'*|'['*)
+					printf '{"ok":true,"data":%s}\n' "$payload"
+					;;
+				*)
+					printf '{"ok":true,"data":"%s"}\n' "$(json_escape "$payload")"
+					;;
+			esac
+			;;
+		*)
+			printf '{"ok":false,"http_code":"%s","error":"%s"}\n' "$(json_escape "$code")" "$(json_escape "$payload")"
+			;;
+	esac
+}
+
+collect_mesh_status() {
+	config_load yamabiko
+	local main_en mesh_en bin
+	config_get main_en main enabled "0"
+	config_get mesh_en mesh enabled "0"
+	config_get bin main binary "/usr/bin/yamabiko"
+
+	local bin_ok="false"
+	[ -x "$bin" ] && bin_ok="true"
+
+	local pid="" running="false" sock_ready="false" rss_kb=0
+	if pid="$(get_pid_for_cfg "$MESH_CFG")"; then
+		running="true"
+		rss_kb="$(get_rss_kb "$pid")"
+		[ -z "$rss_kb" ] && rss_kb=0
+	fi
+	[ -S "$MESH_SOCK" ] && sock_ready="true"
+
+	local mesh_json='null'
+	local api_err=''
+	if [ "$running" = "true" ] && [ "$sock_ready" = "true" ]; then
+		local resp code body
+		resp="$(curl -sS --max-time 4 --unix-socket "$MESH_SOCK" -w '\n%{http_code}' 'http://localhost/mesh' 2>&1)"
+		code="$(printf '%s\n' "$resp" | tail -n1)"
+		body="$(printf '%s\n' "$resp" | sed '$d')"
+		case "$code" in
+			2*)
+				case "$body" in
+					'{'*) mesh_json="$body" ;;
+					*) api_err="$body" ;;
+				esac
+				;;
+			*)
+				api_err="$body"
+				;;
+		esac
+	fi
+
+	printf '{"main_enabled":%s,"mesh_enabled":%s,"binary_ok":%s,"running":%s,"sock_ready":%s,"pid":"%s","rss_kb":%d,"error":"%s","mesh":%s}\n' \
+		"$([ "$main_en" = "1" ] && echo true || echo false)" \
+		"$([ "$mesh_en" = "1" ] && echo true || echo false)" \
+		"$bin_ok" \
+		"$running" \
+		"$sock_ready" \
+		"$(json_escape "$pid")" \
+		"$rss_kb" \
+		"$(json_escape "$api_err")" \
+		"$mesh_json"
 }
 
 collect_status() {
@@ -106,7 +194,7 @@ collect_status() {
 
 case "$1" in
 	list)
-		printf '{"status":{},"restart":{}}\n'
+		printf '{"status":{},"restart":{},"mesh_status":{},"mesh_join":{"line":"str","name":"str"},"mesh_new":{"name":"str"},"mesh_leave":{"shared":"str"},"mesh_ask":{"payload":"str"}}\n'
 		;;
 	call)
 		case "$2" in
@@ -117,6 +205,41 @@ case "$1" in
 				/etc/init.d/yamabiko restart >/dev/null 2>&1
 				sleep 2
 				collect_status
+				;;
+			mesh_status)
+				collect_mesh_status
+				;;
+			mesh_join)
+				read -r input
+				json_load "$input"
+				json_get_var line line ""
+				json_get_var name name ""
+				json_init
+				json_add_string "Line" "$line"
+				[ -n "$name" ] && json_add_string "Name" "$name"
+				mesh_http_post "/mesh/join" "$(json_dump)"
+				;;
+			mesh_new)
+				read -r input
+				json_load "$input"
+				json_get_var name name ""
+				json_init
+				[ -n "$name" ] && json_add_string "Name" "$name"
+				mesh_http_post "/mesh/new" "$(json_dump)"
+				;;
+			mesh_leave)
+				read -r input
+				json_load "$input"
+				json_get_var shared shared ""
+				json_init
+				[ -n "$shared" ] && json_add_string "Shared" "$shared"
+				mesh_http_post "/mesh/leave" "$(json_dump)"
+				;;
+			mesh_ask)
+				read -r input
+				json_load "$input"
+				json_get_var payload payload "{}"
+				mesh_http_post "/mesh" "$payload"
 				;;
 		esac
 		;;
