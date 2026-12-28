@@ -96,33 +96,32 @@ function renderDashboard(st, gw, ms, onRestart) {
 	var totalRss = (st.total_rss_kb || 0) + adapterRss;
 	topBadges.push(renderBadge('总内存: ' + formatMem(totalRss), '#1565c0'));
 
-	var subBadges = [];
 	if (!gw.gateway_enabled) {
-		subBadges.push(renderBadge('TUN 网关: 已关闭', '#757575'));
+		topBadges.push(renderBadge('TUN 网关: 已关闭', '#757575'));
 	} else if (gw.running) {
 		var exitName = (gw.detail && gw.detail.active) ? (' · ' + gw.detail.active) : '';
-		subBadges.push(renderBadge('TUN 网关: 运行中' + exitName, '#2e7d32'));
+		topBadges.push(renderBadge('TUN 网关: 运行中' + exitName, '#2e7d32'));
 	} else {
-		subBadges.push(renderBadge('TUN 网关: 未运行', '#d32f2f'));
+		topBadges.push(renderBadge('TUN 网关: 未运行', '#d32f2f'));
 	}
 
 	if ((st.enabled_count || 0) === 0) {
-		subBadges.push(renderBadge('SOCKS5 实例: 未启用', '#757575'));
+		topBadges.push(renderBadge('SOCKS5 实例: 未启用', '#757575'));
 	} else if ((st.running_count || 0) > 0) {
-		subBadges.push(renderBadge('SOCKS5 实例: 运行中 (' + st.running_count + '/' + st.enabled_count + ')', '#2e7d32'));
+		topBadges.push(renderBadge('SOCKS5 实例: 运行中 (' + st.running_count + '/' + st.enabled_count + ')', '#2e7d32'));
 	} else {
-		subBadges.push(renderBadge('SOCKS5 实例: 未运行 (0/' + st.enabled_count + ')', '#ed6c02'));
+		topBadges.push(renderBadge('SOCKS5 实例: 未运行 (0/' + st.enabled_count + ')', '#ed6c02'));
 	}
 
 	if (!ms.mesh_enabled) {
-		subBadges.push(renderBadge('Mesh 组网: 已关闭', '#757575'));
+		topBadges.push(renderBadge('Mesh 组网: 已关闭', '#757575'));
 	} else if (ms.running && ms.mesh && ms.mesh.state === 'in') {
 		var cnt = Array.isArray(ms.mesh.nodes) ? ms.mesh.nodes.length : 0;
-		subBadges.push(renderBadge('Mesh 组网: 已入网 (' + cnt + ' 节点)', '#00695c'));
+		topBadges.push(renderBadge('Mesh 组网: 已入网 (' + cnt + ' 节点)', '#00695c'));
 	} else if (ms.running) {
-		subBadges.push(renderBadge('Mesh 组网: 待入网', '#ed6c02'));
+		topBadges.push(renderBadge('Mesh 组网: 待入网', '#ed6c02'));
 	} else {
-		subBadges.push(renderBadge('Mesh 组网: 未运行', '#d32f2f'));
+		topBadges.push(renderBadge('Mesh 组网: 未运行', '#d32f2f'));
 	}
 
 	var rightBtns = [];
@@ -167,14 +166,10 @@ function renderDashboard(st, gw, ms, onRestart) {
 		'style': 'padding:14px 16px;margin-bottom:14px;'
 	}, [
 		E('div', {
-			'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;'
+			'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;'
 		}, [
-			E('div', {}, topBadges),
+			E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;' }, topBadges),
 			E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;' }, rightBtns)
-		]),
-		E('div', { 'style': 'padding-top:8px;border-top:1px solid rgba(128,128,128,0.2);' }, [
-			E('span', { 'style': 'font-size:12px;opacity:0.75;margin-right:8px;' }, '运行状态：'),
-			E('span', {}, subBadges)
 		])
 	]);
 }
