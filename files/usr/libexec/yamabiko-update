@@ -21,50 +21,23 @@ get_local_version() {
 	"$bin" -version 2>&1 | awk '{print $2; exit}'
 }
 
-find_working_proxy() {
-	local found=""
-	_check_inst() {
-		[ -n "$found" ] && return 0
-		local section="$1" ren listen port hex
-		config_get ren "$section" enabled "0"
-		[ "$ren" = "1" ] || return 0
-		config_get listen "$section" socks_listen ""
-		[ -n "$listen" ] || return 0
-		port="${listen##*:}"
-		hex="$(printf '%04X' "$port" 2>/dev/null)" || return 0
-		if grep -qiE "^[[:space:]]*[0-9]+:[[:space:]]+[0-9A-F]+:${hex}[[:space:]]+[0-9A-F]+:0000[[:space:]]+0A" /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
-			found="socks5h://${listen}"
-		fi
-	}
-	config_load yamabiko
-	config_foreach _check_inst instance
-	printf '%s' "$found"
-}
-
 curl_fetch() {
-	local proxy="$1"
-	shift
-	if [ -n "$proxy" ]; then
-		curl -fsSL --max-time 30 -x "$proxy" "$@" 2>/dev/null || curl -fsSL --max-time 30 "$@" 2>/dev/null
-	else
-		curl -fsSL --max-time 30 "$@" 2>/dev/null
-	fi
+	curl -fsSL --max-time 30 "$@" 2>/dev/null
 }
 
 config_load yamabiko
 config_get BIN main binary "/usr/bin/yamabiko"
 ARCH="$(detect_arch)"
 CUR_VER="$(get_local_version "$BIN")"
-PROXY="$(find_working_proxy)"
 
 if [ -z "$ARCH" ]; then
 	printf '{"ok":false,"error":"不支持的系统架构: %s"}\n' "$(uname -m)"
 	exit 0
 fi
 
-REL_JSON="$(curl_fetch "$PROXY" "https://api.github.com/repos/AFK-in-RL/yamabiko/releases/latest")"
+REL_JSON="$(curl_fetch "https://api.github.com/repos/AFK-in-RL/yamabiko/releases/latest")"
 if [ -z "$REL_JSON" ]; then
-	printf '{"ok":false,"current":"%s","arch":"%s","error":"无法连接 GitHub API，请检查网络或代理"}\n' \
+	printf '{"ok":false,"current":"%s","arch":"%s","error":"无法连接 GitHub API，请检查网络"}\n' \
 		"$(json_escape "$CUR_VER")" "$ARCH"
 	exit 0
 fi
@@ -84,14 +57,13 @@ HAS_UPDATE="false"
 
 case "$1" in
 	check)
-		printf '{"ok":true,"current":"%s","latest":"%s","tag":"%s","published_at":"%s","arch":"%s","has_update":%s,"proxy":"%s"}\n' \
+		printf '{"ok":true,"current":"%s","latest":"%s","tag":"%s","published_at":"%s","arch":"%s","has_update":%s}\n' \
 			"$(json_escape "$CUR_VER")" \
 			"$(json_escape "$VER")" \
 			"$(json_escape "$TAG")" \
 			"$(json_escape "$PUB")" \
 			"$ARCH" \
-			"$HAS_UPDATE" \
-			"$(json_escape "$PROXY")"
+			"$HAS_UPDATE"
 		;;
 	update)
 		TMP="/tmp/yamabiko-upd.$$"
@@ -101,12 +73,12 @@ case "$1" in
 		SUM="SHA256SUMS-${VER}"
 		BASE_URL="https://github.com/AFK-in-RL/yamabiko/releases/download/${TAG}"
 
-		if ! curl_fetch "$PROXY" -o "${TMP}/${SUM}" "${BASE_URL}/${SUM}"; then
+		if ! curl_fetch -o "${TMP}/${SUM}" "${BASE_URL}/${SUM}"; then
 			rm -rf "$TMP"
 			printf '{"ok":false,"error":"下载 %s 失败"}\n' "$SUM"
 			exit 0
 		fi
-		if ! curl_fetch "$PROXY" -o "${TMP}/${TAR}" "${BASE_URL}/${TAR}"; then
+		if ! curl_fetch -o "${TMP}/${TAR}" "${BASE_URL}/${TAR}"; then
 			rm -rf "$TMP"
 			printf '{"ok":false,"error":"下载 %s 失败"}\n' "$TAR"
 			exit 0

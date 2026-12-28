@@ -11,7 +11,7 @@
 - **隧道实例（多实例 SOCKS5 / HTTP）**：在 **服务 → Yamabiko → 隧道实例** 增删改查、单独启停多个隧道实例；弹窗按「基本 / 传输与伪装 / 高级」分页，新增自动递增监听端口；支持备用出口故障转移（`extra_exits`）、`streams.udp`、`max-rate`、`conn-window`、FEC 纠错、混淆及 Chrome QUIC 伪装。
 - **可选单实例 TUN 网关 + 国内外分流**：在 **服务 → Yamabiko → TUN 网关** 可一键启用 `adapter + gateway = true` 透明网关模式，内置 `route.domestic = "cn"` 中国大陆直连分流（默认关闭，使用 `honk` / `dae` 等透明代理时保持关闭即可；若同时开启 Mesh，自动复用同一 TUN 适配器）。
 - **去中心化 Mesh 组网（`v313.05+`）**：在 **服务 → Yamabiko → Mesh 组网** 以纯 Mesh 模式（`nodes = []`、`dns = []`）加入 `tsubasa` Mesh，不接管默认路由与 DNS；支持查看全网节点 RTT/丢包拓扑、编辑节点子网（`behind`）、签发邀请码与单服务共享码。
-- **网页端一键检查 & 更新核心**：顶部点击「检查核心更新」自动经可用 SOCKS5 通道（或直连）检查官方最新 Release，校验 `SHA256SUMS`、备份旧版 `.bak` 并热替换重启。
+- **网页端一键检查 & 更新核心**：顶部点击「检查核心更新」直接拉取官方最新 Release，校验 `SHA256SUMS`、备份旧版 `.bak` 并热替换重启。
 - **实时运行日志**：在 **服务 → Yamabiko → 运行日志** 查看 `yamabiko` / `yamabiko-watchdog` 日志，支持关键字过滤与每 5 秒自动刷新。
 - **稳定性保护**：每个进程自动注入 `GOMEMLIMIT` 内存软上限，并附带每 5 分钟巡检的 `yamabiko-watchdog`（自动检测 DDNS 公网 IP 变更及异常 FD/内存泄漏并自愈重启）。
 

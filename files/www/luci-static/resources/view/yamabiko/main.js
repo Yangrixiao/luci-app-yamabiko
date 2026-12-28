@@ -79,9 +79,6 @@ function handleCheckCoreUpdate() {
 			E('p', {}, [ '当前版本：', E('strong', {}, res.current || '未安装'), '（架构：' + res.arch + '）' ]),
 			E('p', {}, [ '最新版本：', E('strong', {}, res.latest), res.published_at ? (' · 发布于 ' + res.published_at) : '' ])
 		];
-		if (res.proxy) {
-			rows.push(E('p', { 'style': 'font-size:12px;opacity:0.75;' }, '下载通道：' + res.proxy + '（不可用时自动回落直连）'));
-		}
 
 		var btns = [
 			E('button', { 'class': 'btn cbi-button', 'style': 'margin-right:8px;', 'click': ui.hideModal }, '关闭')
