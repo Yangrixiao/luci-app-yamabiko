@@ -6,7 +6,7 @@
 
 MESH_CFG="/etc/yamabiko/mesh.toml"
 GW_CFG="/etc/yamabiko/gateway.toml"
-CUSTOM_CFG="/etc/yamabiko/custom.toml"
+CUSTOM_CFG="/etc/yamabiko/config.toml"
 MESH_SOCK="/var/run/yamabiko-mesh.sock"
 
 json_escape() {
@@ -300,7 +300,7 @@ collect_config_list() {
 		files="${files}${sep}{\"path\":\"$(json_escape "$path")\",\"label\":\"$(json_escape "$label")\",\"editable\":${editable}}"
 	}
 
-	_add_f "$CUSTOM_CFG" "custom.toml（自定义配置 · 可编辑）" "true"
+	_add_f "$CUSTOM_CFG" "config.toml（自定义配置 · 可编辑）" "true"
 	[ -f "$GW_CFG" ] && _add_f "$GW_CFG" "gateway.toml（TUN 网关 · 自动生成）" "false"
 	[ -f "$MESH_CFG" ] && _add_f "$MESH_CFG" "mesh.toml（Mesh 组网 · 自动生成）" "false"
 	for f in /var/etc/yamabiko/*.toml; do

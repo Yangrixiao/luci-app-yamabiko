@@ -27,12 +27,12 @@ var callRestart = rpc.declare({
 	method: 'restart'
 });
 
-var CUSTOM_PATH = '/etc/yamabiko/custom.toml';
+var CUSTOM_PATH = '/etc/yamabiko/config.toml';
 var GW_PATH = '/etc/yamabiko/gateway.toml';
 
 var SAMPLE_TOML = [
 	'# =============================================================================',
-	'# Yamabiko 完整原生配置文件 (/etc/yamabiko/custom.toml)',
+	'# Yamabiko 完整原生配置文件 (/etc/yamabiko/config.toml)',
 	'# 适用版本: yamabiko v313.33+',
 	'# =============================================================================',
 	'',
@@ -146,20 +146,20 @@ return view.extend({
 		var listData = data[1] || {};
 		var initRead = data[2] || {};
 		var files = Array.isArray(listData.files) && listData.files.length ? listData.files : [
-			{ path: CUSTOM_PATH, label: 'custom.toml（自定义配置 · 可编辑）', editable: true }
+			{ path: CUSTOM_PATH, label: 'config.toml（自定义配置 · 可编辑）', editable: true }
 		];
 
 		var m = new form.Map('yamabiko', 'Yamabiko 配置文件（TOML 编辑器）',
-			'类似 honk 配置文件管理：可预览界面自动生成的全部 .toml 文件，也可开启「自定义配置文件模式」直接在此编辑并写入 /etc/yamabiko/custom.toml（每次保存自动备份 .bak）。');
+			'类似 honk 配置文件管理：可预览界面自动生成的全部 .toml 文件，也可开启「自定义配置文件模式」直接在此编辑并写入 /etc/yamabiko/config.toml（每次保存自动备份 .bak）。');
 
 		var s = m.section(form.NamedSection, 'main', 'global', '自定义配置文件开关');
 		s.addremove = false;
 		s.anonymous = false;
 
-		var o = s.option(form.Flag, 'custom_enabled', '启用自定义配置文件 (/etc/yamabiko/custom.toml)');
+		var o = s.option(form.Flag, 'custom_enabled', '启用自定义配置文件 (/etc/yamabiko/config.toml)');
 		o.rmempty = false;
 		o.default = '0';
-		o.description = '开启后将直接使用 /etc/yamabiko/custom.toml 启动主实例（替代「TUN 网关」与「Mesh 组网」的表单生成逻辑，不影响「隧道实例」多实例 SOCKS5）。';
+		o.description = '开启后将直接使用 /etc/yamabiko/config.toml 启动主实例（替代「TUN 网关」与「Mesh 组网」的表单生成逻辑，不影响「隧道实例」多实例 SOCKS5）。';
 
 		// Status bar
 		var statusBadges = [];
@@ -183,7 +183,7 @@ return view.extend({
 			})
 		);
 
-		var modeHint = E('span', { 'style': 'font-size:12px;margin-left:8px;opacity:0.8;' }, '可编辑（保存写入 /etc/yamabiko/custom.toml）');
+		var modeHint = E('span', { 'style': 'font-size:12px;margin-left:8px;opacity:0.8;' }, '可编辑（保存写入 /etc/yamabiko/config.toml）');
 
 		var editor = E('textarea', {
 			'rows': 24,
@@ -205,7 +205,7 @@ return view.extend({
 			'class': 'btn cbi-button cbi-button-positive',
 			'click': ui.createHandlerFn(this, function() {
 				if (!currentEditable) {
-					ui.addNotification(null, E('p', '当前正在预览自动生成的只读文件，请切换回 custom.toml 再保存'), 'warning');
+					ui.addNotification(null, E('p', '当前正在预览自动生成的只读文件，请切换回 config.toml 再保存'), 'warning');
 					return;
 				}
 				return callConfigWrite(editor.value, 0).then(function(res) {
@@ -222,7 +222,7 @@ return view.extend({
 			'class': 'btn cbi-button cbi-button-action',
 			'click': ui.createHandlerFn(this, function() {
 				if (!currentEditable) {
-					ui.addNotification(null, E('p', '请切换回 custom.toml 再保存并应用'), 'warning');
+					ui.addNotification(null, E('p', '请切换回 config.toml 再保存并应用'), 'warning');
 					return;
 				}
 				return callConfigWrite(editor.value, 1).then(function(res) {
@@ -249,7 +249,7 @@ return view.extend({
 					currentEditable = true;
 					editor.readOnly = false;
 					editor.value = res.content;
-					modeHint.textContent = '已载入 gateway.toml 内容到 custom.toml，请修改后点击「保存文件」';
+					modeHint.textContent = '已载入 gateway.toml 内容到 config.toml，请修改后点击「保存文件」';
 					saveBtn.disabled = false;
 					saveRestartBtn.disabled = false;
 				});
@@ -264,7 +264,7 @@ return view.extend({
 				currentEditable = true;
 				editor.readOnly = false;
 				editor.value = SAMPLE_TOML;
-				modeHint.textContent = '已加载官方示例模板到 custom.toml，请修改密码与节点地址后保存';
+				modeHint.textContent = '已加载官方示例模板到 config.toml，请修改密码与节点地址后保存';
 				saveBtn.disabled = false;
 				saveRestartBtn.disabled = false;
 			}
@@ -284,8 +284,8 @@ return view.extend({
 				saveBtn.disabled = !currentEditable;
 				saveRestartBtn.disabled = !currentEditable;
 				modeHint.textContent = currentEditable
-					? '可编辑（保存写入 /etc/yamabiko/custom.toml）'
-					: '只读预览（由界面表单自动生成；如需手动修改请点「从 gateway.toml 导入」写入 custom.toml）';
+					? '可编辑（保存写入 /etc/yamabiko/config.toml）'
+					: '只读预览（由界面表单自动生成；如需手动修改请点「从 gateway.toml 导入」写入 config.toml）';
 			});
 		});
 
