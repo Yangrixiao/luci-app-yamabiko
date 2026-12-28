@@ -326,7 +326,7 @@ return view.extend({
 		o.value('cn', '中国大陆直连 + 其余代理（cn，推荐）');
 		o.value('', '全局代理（所有流量走隧道）');
 		o.default = 'cn';
-		o.description = '决定整体默认走向（内置大陆 IP 段库）；如需对个别域名/IP 做例外覆盖、拦截或指定通道，请在下方「分流规则 (route.rules)」添加。';
+		o.description = '决定整体默认走向（内置大陆 IP 段库）；如需对个别域名/IP 做例外覆盖、拦截或指定通道，请在下方「分流规则」添加。';
 
 		o = s.taboption('basic', form.Flag, 'auto_probe', '未命中规则的域名自动探测分流 (names.auto)');
 		o.default = '1';
@@ -423,12 +423,28 @@ return view.extend({
 		o.rmempty = true;
 
 		// ── TUN Nodes (editable, link-importable) ──
-		s = m.section(form.GridSection, 'gw_node', 'TUN 节点列表（所见即所得）',
-			'TUN 网关仅使用此列表中的已启用节点；可通过上方快捷按钮粘贴 tsubasa:// 链接导入，或从「隧道实例」一键导入后独立修改与保存。');
+		s = m.section(form.GridSection, 'gw_node', '节点列表',
+			'TUN 网关仅使用此列表中的已启用节点；可直接点击下方按钮粘贴 tsubasa:// 链接导入，或从「隧道实例」一键导入后独立修改与保存。');
 		s.addremove = true;
 		s.anonymous = true;
 		s.sortable = true;
 		s.nodescriptions = true;
+
+		var origNodeAdd = s.renderSectionAdd;
+		s.renderSectionAdd = function(extra_class) {
+			var el = origNodeAdd.call(this, extra_class);
+			el.appendChild(E('button', {
+				'class': 'btn cbi-button cbi-button-positive',
+				'style': 'margin-left:8px;',
+				'click': ui.createHandlerFn(this, openImportLinksModal)
+			}, '粘贴 tsubasa:// 链接导入节点'));
+			el.appendChild(E('button', {
+				'class': 'btn cbi-button',
+				'style': 'margin-left:8px;',
+				'click': ui.createHandlerFn(this, importFromSocksInstances)
+			}, '从「隧道实例」导入节点'));
+			return el;
+		};
 
 		o = s.option(form.Flag, 'enabled', '启用');
 		o.default = '1';
@@ -453,8 +469,8 @@ return view.extend({
 		o.rmempty = true;
 
 		// ── Lanes (multi-exit split channels) ──
-		s = m.section(form.GridSection, 'gw_lane', '分流通道 (lanes，可选)',
-			'将通道名绑定到指定出口节点（如 ai → aks、media → akc），随后在下方分流规则的「动作」列填写通道名即可实现多出口并行分流。');
+		s = m.section(form.GridSection, 'gw_lane', '分流通道',
+			'将通道名绑定到指定出口节点（如 ai → aks、emby → aks），随后在下方「分流规则」的动作列填写通道名即可实现多出口并行分流。');
 		s.addremove = true;
 		s.anonymous = true;
 		s.nodescriptions = true;
@@ -476,12 +492,23 @@ return view.extend({
 		}
 
 		// ── Custom Route Rules ──
-		s = m.section(form.GridSection, 'gw_rule', '分流规则 (route.rules)',
+		s = m.section(form.GridSection, 'gw_rule', '分流规则',
 			'在上方「默认分流模式」底盘之上生效：用于例外修正（强制直连/代理）、广告拦截（block）或分流至指定通道（lanes）。优先级：domain > 最长 suffix > keyword；支持外部规则集 URL。');
 		s.addremove = true;
 		s.anonymous = true;
 		s.sortable = true;
 		s.nodescriptions = true;
+
+		var origRuleAdd = s.renderSectionAdd;
+		s.renderSectionAdd = function(extra_class) {
+			var el = origRuleAdd.call(this, extra_class);
+			el.appendChild(E('button', {
+				'class': 'btn cbi-button cbi-button-positive',
+				'style': 'margin-left:8px;',
+				'click': ui.createHandlerFn(this, openImportRulesModal)
+			}, '批量导入分流规则'));
+			return el;
+		};
 
 		o = s.option(form.Flag, 'enabled', '启用');
 		o.default = '1';
@@ -519,29 +546,9 @@ return view.extend({
 			});
 		};
 
-		var toolbar = E('div', {
-			'class': 'cbi-section',
-			'style': 'padding:10px 16px;margin-bottom:14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;'
-		}, [
-			E('span', { 'style': 'font-weight:600;margin-right:4px;' }, '快捷导入：'),
-			E('button', {
-				'class': 'btn cbi-button cbi-button-positive',
-				'click': ui.createHandlerFn(this, openImportLinksModal)
-			}, '粘贴 tsubasa:// 链接导入节点'),
-			E('button', {
-				'class': 'btn cbi-button',
-				'click': ui.createHandlerFn(this, importFromSocksInstances)
-			}, '从「隧道实例」导入节点'),
-			E('button', {
-				'class': 'btn cbi-button',
-				'click': ui.createHandlerFn(this, openImportRulesModal)
-			}, '批量导入分流规则')
-		]);
-
 		return m.render().then(function(mapEl) {
 			return E('div', {}, [
 				renderHeader.call(self, st, nodeNames, doRestart),
-				toolbar,
 				mapEl
 			]);
 		});
