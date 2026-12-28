@@ -325,7 +325,7 @@ return view.extend({
 		o.value('cn', '中国大陆直连 + 其余代理（cn，推荐）');
 		o.value('', '全局代理（所有流量走隧道）');
 		o.default = 'cn';
-		o.description = '决定整体默认走向（内置大陆 IP 段库）；如需对个别域名/IP 做例外覆盖、拦截或指定通道，请在下方「自定义覆盖 / 通道分流规则」添加。';
+		o.description = '决定整体默认走向（内置大陆 IP 段库）；如需对个别域名/IP 做例外覆盖、拦截或指定通道，请在下方「分流规则 (route.rules)」添加。';
 
 		o = s.taboption('basic', form.Flag, 'auto_probe', '未命中规则的域名自动探测分流 (names.auto)');
 		o.default = '1';
@@ -449,7 +449,7 @@ return view.extend({
 		}
 
 		// ── Custom Route Rules ──
-		s = m.section(form.GridSection, 'gw_rule', '自定义覆盖 / 通道分流规则 (route.rules)',
+		s = m.section(form.GridSection, 'gw_rule', '分流规则 (route.rules)',
 			'在上方「默认分流模式」底盘之上生效：用于例外修正（强制直连/代理）、广告拦截（block）或分流至指定通道（lanes）。优先级：domain > 最长 suffix > keyword；支持外部规则集 URL。');
 		s.addremove = true;
 		s.anonymous = true;
