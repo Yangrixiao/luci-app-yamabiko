@@ -10,17 +10,25 @@
 			"uci": { "yamabiko": true }
 		}
 	},
-	"admin/services/yamabiko/tunnels": {
-		"title": "隧道实例",
+	"admin/services/yamabiko/overview": {
+		"title": "概览与全局",
 		"order": 10,
 		"action": {
 			"type": "view",
-			"path": "yamabiko/main"
+			"path": "yamabiko/overview"
+		}
+	},
+	"admin/services/yamabiko/tunnels": {
+		"title": "隧道实例",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "yamabiko/tunnels"
 		}
 	},
 	"admin/services/yamabiko/gateway": {
 		"title": "TUN 网关",
-		"order": 15,
+		"order": 30,
 		"action": {
 			"type": "view",
 			"path": "yamabiko/gateway"
@@ -28,7 +36,7 @@
 	},
 	"admin/services/yamabiko/mesh": {
 		"title": "Mesh 组网",
-		"order": 20,
+		"order": 40,
 		"action": {
 			"type": "view",
 			"path": "yamabiko/mesh"
@@ -36,7 +44,7 @@
 	},
 	"admin/services/yamabiko/logs": {
 		"title": "运行日志",
-		"order": 30,
+		"order": 50,
 		"action": {
 			"type": "view",
 			"path": "yamabiko/logs"

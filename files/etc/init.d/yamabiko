@@ -295,8 +295,11 @@ start_gateway() {
 	config_get auto_probe gateway auto_probe "1"
 	config_get direct_cidrs gateway direct ""
 	config_get open_fw gateway open_firewall "1"
-	config_get lan_acl_mode gateway lan_acl_mode "off"
-	config_get lan_acl_socks gateway lan_acl_socks "0"
+	config_get lan_acl_mode main lan_acl_mode ""
+	[ -n "$lan_acl_mode" ] || config_get lan_acl_mode gateway lan_acl_mode "off"
+	config_get lan_acl_gw main lan_acl_gateway "1"
+	config_get lan_acl_socks main lan_acl_socks ""
+	[ -n "$lan_acl_socks" ] || config_get lan_acl_socks gateway lan_acl_socks "0"
 	GW_ACL_IPS=""
 	_collect_acl_ip() {
 		local v="$1"
@@ -304,7 +307,8 @@ start_gateway() {
 		[ -n "$GW_ACL_IPS" ] && GW_ACL_IPS="${GW_ACL_IPS},"
 		GW_ACL_IPS="${GW_ACL_IPS}${v}"
 	}
-	config_list_foreach gateway lan_acl_ips _collect_acl_ip
+	config_list_foreach main lan_acl_ips _collect_acl_ip
+	[ -n "$GW_ACL_IPS" ] || config_list_foreach gateway lan_acl_ips _collect_acl_ip
 	config_get paths gateway paths "4"
 	config_get transport gateway transport "udp"
 	config_get fec gateway fec "1"
@@ -413,7 +417,7 @@ start_gateway() {
 			printf '\n[streams]\ntcp = true\nudp = true\n'
 		fi
 		printf '\n[gateway]\nenabled = true\n'
-		if [ "$lan_acl_mode" = "allow" ] && [ -n "$GW_ACL_IPS" ]; then
+		if [ "$lan_acl_gw" = "1" ] && [ "$lan_acl_mode" = "allow" ] && [ -n "$GW_ACL_IPS" ]; then
 			# Normalize single IPs to /32 for yamabiko [gateway] lan
 			local gw_lans="" item old_ifs="$IFS"
 			IFS=','
@@ -453,7 +457,7 @@ start_gateway() {
 	chmod 600 "$GW_CFG"
 
 	[ "$open_fw" = "1" ] && setup_gateway_firewall "yamabiko0"
-	setup_lan_acl "$lan_acl_mode" "$GW_ACL_IPS" "$lan_acl_socks" "1"
+	setup_lan_acl "$lan_acl_mode" "$GW_ACL_IPS" "$lan_acl_socks" "$lan_acl_gw"
 
 	procd_open_instance "gateway"
 	if [ "$VERBOSE" = "1" ]; then
@@ -513,8 +517,9 @@ start_mesh() {
 
 start_service() {
 	config_load yamabiko
-	local enabled
+	local enabled tunnels_en
 	config_get enabled main enabled "0"
+	config_get tunnels_en main tunnels_enabled "1"
 	config_get YAMABIKO_BIN main binary "/usr/bin/yamabiko"
 	config_get VERBOSE main verbose "0"
 
@@ -530,15 +535,19 @@ start_service() {
 	mkdir -p "$CONF_DIR"
 	chmod 700 "$CONF_DIR"
 
-	config_foreach start_instance instance
+	if [ "$tunnels_en" = "1" ]; then
+		config_foreach start_instance instance
+	fi
 	if ! start_gateway; then
 		start_mesh
-		# Still apply SOCKS5 LAN ACL if enabled without TUN gateway
 		local acl_m acl_s acl_ips=""
-		config_get acl_m gateway lan_acl_mode "off"
-		config_get acl_s gateway lan_acl_socks "0"
+		config_get acl_m main lan_acl_mode ""
+		[ -n "$acl_m" ] || config_get acl_m gateway lan_acl_mode "off"
+		config_get acl_s main lan_acl_socks ""
+		[ -n "$acl_s" ] || config_get acl_s gateway lan_acl_socks "0"
 		_collect_s_ip() { [ -n "$1" ] && acl_ips="${acl_ips:+${acl_ips},}$1"; }
-		config_list_foreach gateway lan_acl_ips _collect_s_ip
+		config_list_foreach main lan_acl_ips _collect_s_ip
+		[ -n "$acl_ips" ] || config_list_foreach gateway lan_acl_ips _collect_s_ip
 		[ "$acl_s" = "1" ] && setup_lan_acl "$acl_m" "$acl_ips" "1" "0"
 	fi
 	setup_watchdog_cron

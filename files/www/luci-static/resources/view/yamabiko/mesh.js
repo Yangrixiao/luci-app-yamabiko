@@ -102,10 +102,12 @@ function renderHeader(data, onRefresh, onRestart) {
 
 	if (!data.binary_ok) {
 		badges.push(renderBadge('未找到 yamabiko 二进制', '#d32f2f'));
-	} else if (!data.main_enabled || !data.mesh_enabled) {
-		badges.push(renderBadge('Mesh 未启用', '#9e9e9e'));
+	} else if (!data.main_enabled) {
+		badges.push(renderBadge('总服务已停用（请前往「概览与全局」开启）', '#d32f2f'));
+	} else if (!data.mesh_enabled) {
+		badges.push(renderBadge('Mesh 组网模块已关闭', '#757575'));
 	} else if (data.running && data.sock_ready) {
-		badges.push(renderBadge('守护进程运行中 (PID ' + data.pid + ')', '#2e7d32'));
+		badges.push(renderBadge(data.gateway_enabled ? '与 TUN 网关共享适配器 (PID ' + data.pid + ')' : '独立 Mesh 运行中 (PID ' + data.pid + ')', '#2e7d32'));
 		badges.push(renderBadge('内存: ' + formatMem(data.rss_kb), '#1565c0'));
 		if (mesh && mesh.state) {
 			badges.push(stateBadge(mesh.state));
@@ -132,13 +134,8 @@ function renderHeader(data, onRefresh, onRestart) {
 	var btns = [
 		E('button', {
 			'class': 'btn cbi-button',
-			'style': 'margin-right:8px;',
 			'click': ui.createHandlerFn(this, onRefresh)
-		}, '刷新状态'),
-		E('button', {
-			'class': 'btn cbi-button cbi-button-action',
-			'click': ui.createHandlerFn(this, onRestart)
-		}, '重启 Yamabiko')
+		}, '刷新状态')
 	];
 
 	return E('div', {
