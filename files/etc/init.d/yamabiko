@@ -148,6 +148,7 @@ setup_gateway_firewall() {
 	local acl_mode="${3:-off}"
 	local acl_ips="${4:-}"
 	local acl_gw="${5:-1}"
+	local ipv6_mode="${6:-block}"
 	command -v nft >/dev/null 2>&1 || return 0
 	cleanup_gateway_firewall
 
@@ -165,21 +166,34 @@ setup_gateway_firewall() {
 		IFS="$old_ifs"
 
 		if [ "$acl_gw" = "1" ] && [ "$acl_mode" = "allow" ] && [ -n "$nft_ips" ]; then
-			dns_dnat="iifname \"br-lan\" ip saddr { ${nft_ips} } udp dport 53 dnat to ${first_dns}:53
-		iifname \"br-lan\" ip saddr { ${nft_ips} } tcp dport 53 dnat to ${first_dns}:53"
+			dns_dnat="iifname \"br-lan\" ip saddr { ${nft_ips} } udp dport 53 dnat ip to ${first_dns}:53
+		iifname \"br-lan\" ip saddr { ${nft_ips} } tcp dport 53 dnat ip to ${first_dns}:53"
 		elif [ "$acl_gw" = "1" ] && [ "$acl_mode" = "deny" ] && [ -n "$nft_ips" ]; then
-			dns_dnat="iifname \"br-lan\" ip saddr != { ${nft_ips} } udp dport 53 dnat to ${first_dns}:53
-		iifname \"br-lan\" ip saddr != { ${nft_ips} } tcp dport 53 dnat to ${first_dns}:53"
+			dns_dnat="iifname \"br-lan\" ip saddr != { ${nft_ips} } udp dport 53 dnat ip to ${first_dns}:53
+		iifname \"br-lan\" ip saddr != { ${nft_ips} } tcp dport 53 dnat ip to ${first_dns}:53"
 		else
-			dns_dnat="iifname \"br-lan\" udp dport 53 dnat to ${first_dns}:53
-		iifname \"br-lan\" tcp dport 53 dnat to ${first_dns}:53"
+			dns_dnat="iifname \"br-lan\" udp dport 53 dnat ip to ${first_dns}:53
+		iifname \"br-lan\" tcp dport 53 dnat ip to ${first_dns}:53"
 		fi
+	fi
+
+	# When route.ipv6 = "block", reject LAN IPv6 DNS & global IPv6 immediately so clients fall back to IPv4 in <1ms
+	local v6_input="" v6_fwd=""
+	if [ "$ipv6_mode" = "block" ]; then
+		v6_input="iifname \"br-lan\" meta nfproto ipv6 udp dport 53 reject with icmpx type admin-prohibited
+		iifname \"br-lan\" meta nfproto ipv6 tcp dport 53 reject with tcp reset"
+		v6_fwd="iifname \"br-lan\" ip6 daddr 2000::/3 reject with icmpx type admin-prohibited"
 	fi
 
 	nft -f - <<EOF 2>/dev/null || true
 table inet ${NFT_TABLE} {
+	chain input {
+		type filter hook input priority filter - 5; policy accept;
+		${v6_input}
+	}
 	chain forward {
 		type filter hook forward priority filter - 5; policy accept;
+		${v6_fwd}
 		oifname "${tun_dev}" tcp flags syn tcp option maxseg size set rt mtu
 		iifname "${tun_dev}" tcp flags syn tcp option maxseg size set rt mtu
 	}
@@ -502,7 +516,7 @@ start_gateway() {
 	local first_dns
 	first_dns="$(printf '%s' "$dns" | cut -d',' -f1 | tr -d ' ')"
 	[ -n "$first_dns" ] || first_dns="1.1.1.1"
-	[ "$open_fw" = "1" ] && setup_gateway_firewall "yamabiko0" "$first_dns" "$lan_acl_mode" "$GW_ACL_IPS" "$lan_acl_gw"
+	[ "$open_fw" = "1" ] && setup_gateway_firewall "yamabiko0" "$first_dns" "$lan_acl_mode" "$GW_ACL_IPS" "$lan_acl_gw" "$ipv6"
 	setup_lan_acl "$lan_acl_mode" "$GW_ACL_IPS" "$lan_acl_socks" "$lan_acl_gw"
 
 	procd_open_instance "gateway"
