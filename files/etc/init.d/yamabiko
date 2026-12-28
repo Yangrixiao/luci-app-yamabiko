@@ -48,6 +48,11 @@ cleanup_gateway_firewall() {
 	if command -v nft >/dev/null 2>&1; then
 		nft delete table inet "$NFT_TABLE" 2>/dev/null || true
 		nft delete table inet "$NFT_ACL_TABLE" 2>/dev/null || true
+		# Remove tagged rules inserted into OpenWrt fw4 forward chain
+		local h
+		for h in $(nft -a list chain inet fw4 forward 2>/dev/null | awk '/comment "yamabiko_gw"/{print $NF}'); do
+			nft delete rule inet fw4 forward handle "$h" 2>/dev/null || true
+		done
 	fi
 	ip rule del pref 95 fwmark "$ACL_FWMARK" lookup "$ACL_RT_TABLE" 2>/dev/null || true
 	ip route flush table "$ACL_RT_TABLE" 2>/dev/null || true
@@ -175,8 +180,6 @@ setup_gateway_firewall() {
 table inet ${NFT_TABLE} {
 	chain forward {
 		type filter hook forward priority filter - 5; policy accept;
-		iifname "${tun_dev}" accept
-		oifname "${tun_dev}" accept
 		oifname "${tun_dev}" tcp flags syn tcp option maxseg size set rt mtu
 		iifname "${tun_dev}" tcp flags syn tcp option maxseg size set rt mtu
 	}
@@ -190,6 +193,11 @@ table inet ${NFT_TABLE} {
 	}
 }
 EOF
+	# OpenWrt fw4 forward chain has default drop policy; insert explicit accept for tun_dev
+	if nft list chain inet fw4 forward >/dev/null 2>&1; then
+		nft insert rule inet fw4 forward iifname "${tun_dev}" accept comment \"yamabiko_gw\" 2>/dev/null || true
+		nft insert rule inet fw4 forward oifname "${tun_dev}" accept comment \"yamabiko_gw\" 2>/dev/null || true
+	fi
 }
 
 format_toml_array() {
