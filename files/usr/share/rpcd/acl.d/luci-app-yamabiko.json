@@ -1,16 +1,16 @@
 {
 	"luci-app-yamabiko": {
-		"description": "Grant access to Yamabiko (tsubasa) client, TUN gateway, Mesh, updater and logs",
+		"description": "Grant access to Yamabiko (tsubasa) client, TUN gateway, Mesh, config editor, updater and logs",
 		"read": {
 			"uci": [ "yamabiko" ],
 			"ubus": {
-				"luci.yamabiko": [ "status", "mesh_status", "gateway_status", "logs", "check_update" ]
+				"luci.yamabiko": [ "status", "mesh_status", "gateway_status", "logs", "check_update", "config_list", "config_read" ]
 			}
 		},
 		"write": {
 			"uci": [ "yamabiko" ],
 			"ubus": {
-				"luci.yamabiko": [ "restart", "gateway_switch", "mesh_join", "mesh_new", "mesh_leave", "mesh_ask", "do_update" ]
+				"luci.yamabiko": [ "restart", "gateway_switch", "mesh_join", "mesh_new", "mesh_leave", "mesh_ask", "do_update", "config_write" ]
 			}
 		}
 	}

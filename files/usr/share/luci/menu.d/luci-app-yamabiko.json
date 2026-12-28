@@ -42,6 +42,14 @@
 			"path": "yamabiko/mesh"
 		}
 	},
+	"admin/services/yamabiko/config": {
+		"title": "配置文件",
+		"order": 45,
+		"action": {
+			"type": "view",
+			"path": "yamabiko/config"
+		}
+	},
 	"admin/services/yamabiko/logs": {
 		"title": "运行日志",
 		"order": 50,
