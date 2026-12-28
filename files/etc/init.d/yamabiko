@@ -58,6 +58,17 @@ cleanup_gateway_firewall() {
 	ip route flush table "$ACL_RT_TABLE" 2>/dev/null || true
 }
 
+iptables_gateway_usable() {
+	command -v iptables >/dev/null 2>&1 || return 1
+	iptables -w -m conntrack -h >/dev/null 2>&1 || return 1
+	iptables -w -t nat -S PREROUTING >/dev/null 2>&1 || return 1
+	local kver
+	kver="$(uname -r 2>/dev/null || true)"
+	[ -d /sys/module/xt_conntrack ] || [ -e "/lib/modules/${kver}/xt_conntrack.ko" ] || return 1
+	[ -d /sys/module/iptable_nat ] || [ -e "/lib/modules/${kver}/iptable_nat.ko" ] || return 1
+	return 0
+}
+
 setup_gateway_firewall() {
 	local tun_dev="${1:-yamabiko0}"
 	local first_dns="${2:-1.1.1.1}"
@@ -69,7 +80,7 @@ setup_gateway_firewall() {
 	cleanup_gateway_firewall
 
 	local dns_dnat=""
-	if ! command -v iptables >/dev/null 2>&1 && [ -n "$first_dns" ]; then
+	if ! iptables_gateway_usable && [ -n "$first_dns" ]; then
 		local nft_ips="" item old_ifs="$IFS"
 		IFS=','
 		for item in $acl_ips; do
@@ -412,9 +423,9 @@ render() {
 		printf '%sudp   = %s                       # UDP 流模式（312.25+ 加速 HTTP/3 / QUIC）\n' "$pfx" "$([ "$streams_udp" = "1" ] && echo true || echo false)"
 		printf '%shttp3 = false                       # false 时让浏览器回落 TCP 流模式，首屏更快\n\n' "$pfx"
 
-		printf '# ── 局域网透明网关（需路由器安装 iptables-nft）──────────────────────────────\n'
+		printf '# ── 局域网透明网关（需路由器具备完整 iptables-nft + conntrack/nat 模块）──\n'
 		local gw_pfx="# "
-		if [ "$gw_en" = "1" ] && command -v iptables >/dev/null 2>&1; then
+		if [ "$gw_en" = "1" ] && iptables_gateway_usable; then
 			gw_pfx=""
 		fi
 		printf '%s[gateway]\n' "$gw_pfx"
