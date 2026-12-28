@@ -264,7 +264,7 @@ collect_logs() {
 
 case "$1" in
 	list)
-		printf '{"status":{},"restart":{},"gateway_status":{},"mesh_status":{},"mesh_join":{"line":"str","name":"str"},"mesh_new":{"name":"str"},"mesh_leave":{"shared":"str"},"mesh_ask":{"payload":"str"},"logs":{"lines":0},"check_update":{},"do_update":{}}\n'
+		printf '{"status":{},"restart":{},"gateway_status":{},"gateway_switch":{"exit":"str","lane":"str"},"mesh_status":{},"mesh_join":{"line":"str","name":"str"},"mesh_new":{"name":"str"},"mesh_leave":{"shared":"str"},"mesh_ask":{"payload":"str"},"logs":{"lines":0},"check_update":{},"do_update":{}}\n'
 		;;
 	call)
 		case "$2" in
@@ -278,6 +278,17 @@ case "$1" in
 				;;
 			gateway_status)
 				collect_gateway_status
+				;;
+			gateway_switch)
+				read -r input
+				json_load "$input"
+				json_get_var exit_name exit ""
+				json_get_var lane_name lane ""
+				if [ -n "$lane_name" ]; then
+					mesh_http_post "/switch?exit=${exit_name}&lane=${lane_name}" ""
+				else
+					mesh_http_post "/switch?exit=${exit_name}" ""
+				fi
 				;;
 			mesh_status)
 				collect_mesh_status

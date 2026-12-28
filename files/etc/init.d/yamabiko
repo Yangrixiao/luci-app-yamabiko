@@ -11,6 +11,7 @@ GW_CFG="${MESH_BASE_DIR}/gateway.toml"
 MESH_SOCK="/var/run/yamabiko-mesh.sock"
 CRON_FILE="/etc/crontabs/root"
 CRON_TAG="# luci-app-yamabiko-watchdog"
+NFT_TABLE="yamabiko_gw"
 
 resolve_host_ip() {
 	local host="$1"
@@ -40,6 +41,33 @@ remove_watchdog_cron() {
 	fi
 }
 
+cleanup_gateway_firewall() {
+	if command -v nft >/dev/null 2>&1; then
+		nft delete table inet "$NFT_TABLE" 2>/dev/null || true
+	fi
+}
+
+setup_gateway_firewall() {
+	local tun_dev="${1:-yamabiko0}"
+	command -v nft >/dev/null 2>&1 || return 0
+	cleanup_gateway_firewall
+	nft -f - <<EOF 2>/dev/null || true
+table inet ${NFT_TABLE} {
+	chain forward {
+		type filter hook forward priority filter - 5; policy accept;
+		iifname "${tun_dev}" accept
+		oifname "${tun_dev}" accept
+		oifname "${tun_dev}" tcp flags syn tcp option maxseg size set rt mtu
+		iifname "${tun_dev}" tcp flags syn tcp option maxseg size set rt mtu
+	}
+	chain postrouting {
+		type nat hook postrouting priority srcnat - 5; policy accept;
+		oifname "${tun_dev}" masquerade
+	}
+}
+EOF
+}
+
 format_toml_array() {
 	local raw="$1"
 	local out="" item
@@ -53,6 +81,26 @@ format_toml_array() {
 	done
 	IFS="$old_ifs"
 	printf '[%s]' "$out"
+}
+
+build_node_uri() {
+	local name="$1" server="$2" password="$3" extra_query="$4" look="$5" look_name="$6" obfs="$7"
+	local q=""
+	if [ -n "$extra_query" ]; then
+		q="$extra_query"
+	else
+		if [ "$look" = "quic" ]; then
+			q="look=quic"
+			[ -n "$look_name" ] && q="${q}&look-name=${look_name}"
+		elif [ "$obfs" = "0" ]; then
+			q="obfs=none"
+		fi
+	fi
+	if [ -n "$q" ]; then
+		printf 'tsubasa://%s@%s?%s#%s' "$password" "$server" "$q" "$name"
+	else
+		printf 'tsubasa://%s@%s#%s' "$password" "$server" "$name"
+	fi
 }
 
 start_instance() {
@@ -141,17 +189,23 @@ start_instance() {
 }
 
 start_gateway() {
-	local gen exits password tun_addr domestic dns paths transport fec obfs streams_udp look look_name max_rate conn_window direct_cidrs
+	local gen reuse_instances active tun_addr domestic ipv6 dns domestic_dns auto_probe direct_cidrs open_fw
+	local paths transport fec obfs streams_udp look look_name max_rate conn_window
 	local men find_opt
 
 	config_get gen gateway enabled "0"
 	[ "$gen" = "1" ] || return 1
 
-	config_get exits gateway exits ""
-	config_get password gateway password ""
+	config_get reuse_instances gateway reuse_instances "1"
+	config_get active gateway active ""
 	config_get tun_addr gateway tun_addr "10.9.0.2/24"
 	config_get domestic gateway domestic "cn"
+	config_get ipv6 gateway ipv6 "block"
 	config_get dns gateway dns "1.1.1.1,8.8.8.8"
+	config_get domestic_dns gateway domestic_dns "223.5.5.5,119.29.29.29"
+	config_get auto_probe gateway auto_probe "1"
+	config_get direct_cidrs gateway direct ""
+	config_get open_fw gateway open_firewall "1"
 	config_get paths gateway paths "4"
 	config_get transport gateway transport "udp"
 	config_get fec gateway fec "1"
@@ -161,12 +215,79 @@ start_gateway() {
 	config_get look_name gateway look_name ""
 	config_get max_rate gateway max_rate ""
 	config_get conn_window gateway conn_window ""
-	config_get direct_cidrs gateway direct ""
 	config_get men mesh enabled "0"
 	config_get find_opt mesh find "1"
 
-	[ -n "$exits" ] && [ -n "$password" ] || return 1
 	[ -n "$tun_addr" ] || tun_addr="10.9.0.2/24"
+	[ -n "$ipv6" ] || ipv6="block"
+
+	# Collect nodes from gw_node sections, plus optionally enabled SOCKS instances
+	GW_NODES_TOML=""
+	GW_NODE_COUNT=0
+	GW_SEEN_NAMES=" "
+
+	_add_gw_node() {
+		local sec="$1"
+		local en name server password query n_look n_look_name n_obfs uri safe
+		config_get en "$sec" enabled "1"
+		[ "$en" = "1" ] || return 0
+		config_get name "$sec" name "$sec"
+		config_get server "$sec" server ""
+		config_get password "$sec" password ""
+		config_get query "$sec" query ""
+		config_get n_look "$sec" look ""
+		config_get n_look_name "$sec" look_name ""
+		config_get n_obfs "$sec" obfs "1"
+		[ -n "$server" ] && [ -n "$password" ] || return 0
+		safe="$(printf '%s' "$name" | tr -cd 'A-Za-z0-9_.-')"
+		[ -n "$safe" ] || safe="$sec"
+		case "$GW_SEEN_NAMES" in
+			*" ${safe} "*) return 0 ;;
+		esac
+		GW_SEEN_NAMES="${GW_SEEN_NAMES}${safe} "
+		uri="$(build_node_uri "$safe" "$server" "$password" "$query" "$n_look" "$n_look_name" "$n_obfs")"
+		[ -n "$GW_NODES_TOML" ] && GW_NODES_TOML="${GW_NODES_TOML}, "
+		GW_NODES_TOML="${GW_NODES_TOML}\"${uri}\""
+		GW_NODE_COUNT=$((GW_NODE_COUNT + 1))
+	}
+
+	config_foreach _add_gw_node gw_node
+	if [ "$reuse_instances" = "1" ]; then
+		config_foreach _add_gw_node instance
+	fi
+
+	[ "$GW_NODE_COUNT" -gt 0 ] || return 1
+
+	# Collect routing rules
+	GW_RULES_TOML=""
+	_add_gw_rule() {
+		local sec="$1"
+		local en kind val way
+		config_get en "$sec" enabled "1"
+		[ "$en" = "1" ] || return 0
+		config_get kind "$sec" kind ""
+		config_get val "$sec" value ""
+		config_get way "$sec" way ""
+		[ -n "$kind" ] && [ -n "$val" ] && [ -n "$way" ] || return 0
+		[ -n "$GW_RULES_TOML" ] && GW_RULES_TOML="${GW_RULES_TOML}, "
+		GW_RULES_TOML="${GW_RULES_TOML}\"${kind},${val},${way}\""
+	}
+	config_foreach _add_gw_rule gw_rule
+
+	# Collect lanes
+	GW_LANES_LINES=""
+	_add_gw_lane() {
+		local sec="$1"
+		local en lname lnode
+		config_get en "$sec" enabled "1"
+		[ "$en" = "1" ] || return 0
+		config_get lname "$sec" name ""
+		config_get lnode "$sec" node ""
+		[ -n "$lname" ] && [ -n "$lnode" ] || return 0
+		GW_LANES_LINES="${GW_LANES_LINES}${lname} = \"${lnode}\"
+"
+	}
+	config_foreach _add_gw_lane gw_lane
 
 	mkdir -p "$MESH_BASE_DIR"
 	chmod 700 "$MESH_BASE_DIR"
@@ -174,10 +295,10 @@ start_gateway() {
 
 	{
 		printf 'mode        = "adapter"\n'
-		printf 'gateway     = true\n'
+		printf 'tun         = "yamabiko0"\n'
 		printf 'tun-addr    = "%s"\n' "$tun_addr"
-		printf 'password    = "%s"\n' "$password"
-		printf 'exits       = %s\n' "$(format_toml_array "$exits")"
+		printf 'nodes       = [%s]\n' "$GW_NODES_TOML"
+		[ -n "$active" ] && printf 'active      = "%s"\n' "$active"
 		printf 'dns         = %s\n' "$(format_toml_array "$dns")"
 		printf 'transport   = "%s"\n' "$transport"
 		[ -n "$paths" ] && [ "$paths" -gt 0 ] 2>/dev/null && printf 'paths       = %s\n' "$paths"
@@ -195,9 +316,19 @@ start_gateway() {
 		if [ "$streams_udp" = "1" ]; then
 			printf '\n[streams]\ntcp = true\nudp = true\n'
 		fi
+		printf '\n[gateway]\nenabled = true\n'
 		printf '\n[route]\n'
 		[ -n "$domestic" ] && printf 'domestic = "%s"\n' "$domestic"
+		printf 'ipv6     = "%s"\n' "$ipv6"
 		[ -n "$direct_cidrs" ] && printf 'direct   = %s\n' "$(format_toml_array "$direct_cidrs")"
+		[ -n "$GW_RULES_TOML" ] && printf 'rules    = [%s]\n' "$GW_RULES_TOML"
+		if [ -n "$GW_LANES_LINES" ]; then
+			printf '\n[lanes]\n%s' "$GW_LANES_LINES"
+		fi
+		printf '\n[names]\nenabled  = true\n'
+		printf 'auto     = %s\n' "$([ "$auto_probe" = "1" ] && echo true || echo false)"
+		printf 'remember = true\n'
+		[ -n "$domestic_dns" ] && printf 'domestic = %s\n' "$(format_toml_array "$domestic_dns")"
 		if [ "$men" = "1" ]; then
 			printf '\n[mesh]\n'
 			if [ -d "${MESH_BASE_DIR}/mesh" ] && [ -n "$(ls -A "${MESH_BASE_DIR}/mesh" 2>/dev/null)" ]; then
@@ -207,6 +338,8 @@ start_gateway() {
 		fi
 	} > "$GW_CFG"
 	chmod 600 "$GW_CFG"
+
+	[ "$open_fw" = "1" ] && setup_gateway_firewall "yamabiko0"
 
 	procd_open_instance "gateway"
 	if [ "$VERBOSE" = "1" ]; then
@@ -271,6 +404,8 @@ start_service() {
 	config_get YAMABIKO_BIN main binary "/usr/bin/yamabiko"
 	config_get VERBOSE main verbose "0"
 
+	cleanup_gateway_firewall
+
 	if [ "$enabled" != "1" ]; then
 		remove_watchdog_cron
 		return 0
@@ -282,7 +417,6 @@ start_service() {
 	chmod 700 "$CONF_DIR"
 
 	config_foreach start_instance instance
-	# If TUN gateway is enabled, it hosts the single adapter (and embeds [mesh] if enabled).
 	if ! start_gateway; then
 		start_mesh
 	fi
@@ -290,6 +424,7 @@ start_service() {
 }
 
 stop_service() {
+	cleanup_gateway_firewall
 	remove_watchdog_cron
 }
 

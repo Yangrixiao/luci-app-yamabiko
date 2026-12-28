@@ -10,7 +10,7 @@
 		"write": {
 			"uci": [ "yamabiko" ],
 			"ubus": {
-				"luci.yamabiko": [ "restart", "mesh_join", "mesh_new", "mesh_leave", "mesh_ask", "do_update" ]
+				"luci.yamabiko": [ "restart", "gateway_switch", "mesh_join", "mesh_new", "mesh_leave", "mesh_ask", "do_update" ]
 			}
 		}
 	}

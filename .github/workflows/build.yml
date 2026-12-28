@@ -4,12 +4,15 @@ on:
   push:
     branches: [ main ]
     tags: [ 'v*' ]
+  schedule:
+    # Weekly check for upstream AFK-in-RL/yamabiko releases (Mon 03:30 UTC)
+    - cron: '30 3 * * 1'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Package version (default: 1.2.0)'
+        description: 'Plugin version (default: 1.3.0)'
         required: false
-        default: '1.2.0'
+        default: '1.3.0'
 
 permissions:
   contents: write
@@ -21,7 +24,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Determine version
+      - name: Determine plugin & upstream core versions
         id: ver
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
@@ -29,9 +32,14 @@ jobs:
           elif [ -n "${{ github.event.inputs.version }}" ]; then
             VER="${{ github.event.inputs.version }}"
           else
-            VER="1.2.0"
+            VER="1.3.0"
           fi
+          CORE_TAG="$(curl -fsSL https://api.github.com/repos/AFK-in-RL/yamabiko/releases/latest | python3 -c 'import sys,json; print(json.load(sys.stdin)["tag_name"])')"
+          CORE_VER="${CORE_TAG#v}"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "core_tag=${CORE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "core_ver=${CORE_VER}" >> "$GITHUB_OUTPUT"
+          echo "Plugin=${VER}, Upstream yamabiko=${CORE_VER}"
 
       - name: Syntax checks
         run: |
@@ -45,16 +53,40 @@ jobs:
             node --check "$f"
           done
 
+      - name: Fetch and verify upstream yamabiko core binaries (amd64 & arm64)
+        run: |
+          mkdir -p core-bins
+          TAG="${{ steps.ver.outputs.core_tag }}"
+          VER="${{ steps.ver.outputs.core_ver }}"
+          BASE="https://github.com/AFK-in-RL/yamabiko/releases/download/${TAG}"
+          curl -fsSL -o core-bins/SHA256SUMS "${BASE}/SHA256SUMS-${VER}"
+          for arch in amd64 arm64; do
+            tarname="yamabiko-${VER}-linux-${arch}.tar.gz"
+            curl -fsSL -o "core-bins/${tarname}" "${BASE}/${tarname}"
+            (cd core-bins && grep -F "${tarname}" SHA256SUMS | sha256sum -c -)
+            mkdir -p "core-bins/${arch}"
+            tar -xzf "core-bins/${tarname}" -C "core-bins/${arch}"
+            bin="$(find "core-bins/${arch}" -type f -name yamabiko | head -n1)"
+            install -m 0755 "$bin" "core-bins/yamabiko-${arch}"
+          done
+
       - name: Build .ipk (OpenWrt 23.05 / 24.10)
+        env:
+          CORE_VERSION: ${{ steps.ver.outputs.core_ver }}
+          YAMABIKO_X64: core-bins/yamabiko-amd64
+          YAMABIKO_ARM64: core-bins/yamabiko-arm64
         run: bash scripts/build-ipk.sh "${{ steps.ver.outputs.version }}" dist
 
       - name: Build .apk (OpenWrt 25.12+ / SNAPSHOT)
         run: |
-          docker run --rm -v "$PWD:/work" -w /work alpine:edge sh -c '
-            sh scripts/build-apk.sh "${VERSION}" dist
-          '
+          docker run --rm -v "$PWD:/work" -w /work \
+            -e CORE_VERSION="${CORE_VER}" \
+            -e YAMABIKO_X64="core-bins/yamabiko-amd64" \
+            -e YAMABIKO_ARM64="core-bins/yamabiko-arm64" \
+            alpine:edge sh -c 'sh scripts/build-apk.sh "${VERSION}" dist'
         env:
           VERSION: ${{ steps.ver.outputs.version }}
+          CORE_VER: ${{ steps.ver.outputs.core_ver }}
 
       - name: Generate SHA256SUMS
         run: |
@@ -65,7 +97,7 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: luci-app-yamabiko-${{ steps.ver.outputs.version }}
+          name: luci-app-yamabiko-${{ steps.ver.outputs.version }}-core-${{ steps.ver.outputs.core_ver }}
           path: dist/*
 
       - name: Publish GitHub Release on tag

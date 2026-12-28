@@ -1,19 +1,58 @@
 #!/usr/bin/env bash
-# Build an OpenWrt .ipk package (for OpenWrt 23.05 / 24.10 opkg) without OpenWrt SDK.
-# Usage: ./scripts/build-ipk.sh [version] [out_dir]
+# Build OpenWrt .ipk packages (for OpenWrt 23.05 / 24.10 opkg) without OpenWrt SDK.
+# Usage: ./scripts/build-ipk.sh [plugin_version] [out_dir]
+# Optional env: CORE_VERSION, YAMABIKO_X64, YAMABIKO_ARM64 to also package yamabiko core .ipk
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${1:-1.2.0}"
+VERSION="${1:-1.3.0}"
 OUT_DIR="${2:-$ROOT_DIR/dist}"
+CORE_VER="${CORE_VERSION:-}"
 mkdir -p "$OUT_DIR"
 
+pack_ipk() {
+  local pkg="$1" ver="$2" arch="$3" depends="$4" section="$5" desc="$6" data_dir="$7" conffiles="$8" postinst="$9" prerm="${10}"
+  local tmp
+  tmp="$(mktemp -d)"
+  mkdir -p "$tmp/control" "$tmp/pkg"
+  local size
+  size="$(du -sk "$data_dir" | awk '{print $1}')"
+
+  cat > "$tmp/control/control" <<EOF
+Package: ${pkg}
+Version: ${ver}-1
+Depends: ${depends}
+Section: ${section}
+Architecture: ${arch}
+Installed-Size: ${size}
+Maintainer: Yangrixiao
+Description: ${desc}
+EOF
+  [ -n "$conffiles" ] && printf '%s\n' "$conffiles" > "$tmp/control/conffiles"
+  if [ -n "$postinst" ]; then
+    printf '%s\n' "$postinst" > "$tmp/control/postinst"
+    chmod 755 "$tmp/control/postinst"
+  fi
+  if [ -n "$prerm" ]; then
+    printf '%s\n' "$prerm" > "$tmp/control/prerm"
+    chmod 755 "$tmp/control/prerm"
+  fi
+
+  printf '2.0\n' > "$tmp/pkg/debian-binary"
+  COPYFILE_DISABLE=1 tar --numeric-owner -C "$tmp/control" -czf "$tmp/pkg/control.tar.gz" .
+  COPYFILE_DISABLE=1 tar --numeric-owner -C "$data_dir" -czf "$tmp/pkg/data.tar.gz" .
+
+  local out_file="$OUT_DIR/${pkg}_${ver}-1_${arch}.ipk"
+  COPYFILE_DISABLE=1 tar --numeric-owner -C "$tmp/pkg" -czf "$out_file" ./debian-binary ./data.tar.gz ./control.tar.gz
+  rm -rf "$tmp"
+  echo "Built: $out_file"
+}
+
+# 1. luci-app-yamabiko (all)
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
-
-mkdir -p "$STAGE/data" "$STAGE/control" "$STAGE/pkg"
+mkdir -p "$STAGE/data"
 cp -a "$ROOT_DIR/files/." "$STAGE/data/"
-
 chmod 755 \
   "$STAGE/data/etc/init.d/yamabiko" \
   "$STAGE/data/usr/bin/yamabiko-watchdog" \
@@ -25,49 +64,43 @@ chmod 644 \
   "$STAGE/data/usr/share/rpcd/acl.d/luci-app-yamabiko.json" \
   "$STAGE/data/www/luci-static/resources/view/yamabiko/"*.js
 
-SIZE="$(du -sk "$STAGE/data" | awk '{print $1}')"
-
-cat > "$STAGE/control/control" <<EOF
-Package: luci-app-yamabiko
-Version: ${VERSION}-1
-Depends: libc, luci-base, curl, ca-bundle
-Section: luci
-Architecture: all
-Installed-Size: ${SIZE}
-Maintainer: Yangrixiao
-Description: LuCI management UI for yamabiko (tsubasa): multi-instance SOCKS5, optional TUN gateway, Mesh networking, core updater and live logs
-EOF
-
-cat > "$STAGE/control/conffiles" <<'EOF'
-/etc/config/yamabiko
-EOF
-
-cat > "$STAGE/control/postinst" <<'EOF'
-#!/bin/sh
+POSTINST='#!/bin/sh
 [ -n "$IPKG_INSTROOT" ] || {
 	chmod 600 /etc/config/yamabiko 2>/dev/null || true
 	/etc/init.d/yamabiko enable 2>/dev/null || true
 	/etc/init.d/rpcd restart 2>/dev/null || true
 	rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache
 }
-exit 0
-EOF
-chmod 755 "$STAGE/control/postinst"
+exit 0'
 
-cat > "$STAGE/control/prerm" <<'EOF'
-#!/bin/sh
+PRERM='#!/bin/sh
 [ -n "$IPKG_INSTROOT" ] || {
 	/etc/init.d/yamabiko stop 2>/dev/null || true
 	/etc/init.d/yamabiko disable 2>/dev/null || true
 }
-exit 0
-EOF
-chmod 755 "$STAGE/control/prerm"
+exit 0'
 
-printf '2.0\n' > "$STAGE/pkg/debian-binary"
-COPYFILE_DISABLE=1 tar --numeric-owner -C "$STAGE/control" -czf "$STAGE/pkg/control.tar.gz" .
-COPYFILE_DISABLE=1 tar --numeric-owner -C "$STAGE/data" -czf "$STAGE/pkg/data.tar.gz" .
+pack_ipk \
+  "luci-app-yamabiko" "$VERSION" "all" \
+  "libc, luci-base, curl, ca-bundle" "luci" \
+  "LuCI management UI for yamabiko (tsubasa): multi-instance SOCKS5, optional TUN gateway with split routing, Mesh networking, core updater and live logs" \
+  "$STAGE/data" "/etc/config/yamabiko" "$POSTINST" "$PRERM"
 
-OUT_FILE="$OUT_DIR/luci-app-yamabiko_${VERSION}-1_all.ipk"
-COPYFILE_DISABLE=1 tar --numeric-owner -C "$STAGE/pkg" -czf "$OUT_FILE" ./debian-binary ./data.tar.gz ./control.tar.gz
-echo "Built: $OUT_FILE"
+# 2. Optional yamabiko core packages (x86_64 / aarch64_generic)
+build_core_ipk() {
+  local arch="$1" bin="$2"
+  [ -n "$bin" ] && [ -f "$bin" ] && [ -n "$CORE_VER" ] || return 0
+  local cstage
+  cstage="$(mktemp -d)"
+  mkdir -p "$cstage/usr/bin"
+  install -m 0755 "$bin" "$cstage/usr/bin/yamabiko"
+  pack_ipk \
+    "yamabiko" "$CORE_VER" "$arch" \
+    "libc, kmod-tun, ip-full, curl, ca-bundle" "net" \
+    "Yamabiko client for tsubasa: TCP stream mode, multi-path FEC, split routing and Mesh" \
+    "$cstage" "" "" ""
+  rm -rf "$cstage"
+}
+
+build_core_ipk "x86_64" "${YAMABIKO_X64:-}"
+build_core_ipk "aarch64_generic" "${YAMABIKO_ARM64:-}"
