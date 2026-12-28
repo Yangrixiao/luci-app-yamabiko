@@ -5,6 +5,7 @@
 . /usr/share/libubox/jshn.sh
 
 MESH_CFG="/etc/yamabiko/mesh.toml"
+GW_CFG="/etc/yamabiko/gateway.toml"
 MESH_SOCK="/var/run/yamabiko-mesh.sock"
 
 json_escape() {
@@ -41,6 +42,12 @@ get_rss_kb() {
 	awk '/^VmRSS:/{print $2; exit}' "/proc/$pid/status" 2>/dev/null || echo 0
 }
 
+get_core_version() {
+	local bin="$1"
+	[ -x "$bin" ] || { echo ""; return; }
+	"$bin" -version 2>&1 | awk '{print $2; exit}'
+}
+
 mesh_http_post() {
 	local endpoint="$1"
 	local body="$2"
@@ -75,18 +82,62 @@ mesh_http_post() {
 	esac
 }
 
-collect_mesh_status() {
+collect_gateway_status() {
 	config_load yamabiko
-	local main_en mesh_en bin
+	local main_en gw_en bin
 	config_get main_en main enabled "0"
-	config_get mesh_en mesh enabled "0"
+	config_get gw_en gateway enabled "0"
 	config_get bin main binary "/usr/bin/yamabiko"
 
 	local bin_ok="false"
 	[ -x "$bin" ] && bin_ok="true"
 
 	local pid="" running="false" sock_ready="false" rss_kb=0
-	if pid="$(get_pid_for_cfg "$MESH_CFG")"; then
+	if pid="$(get_pid_for_cfg "$GW_CFG")"; then
+		running="true"
+		rss_kb="$(get_rss_kb "$pid")"
+		[ -z "$rss_kb" ] && rss_kb=0
+	fi
+	[ -S "$MESH_SOCK" ] && sock_ready="true"
+
+	local status_json='null'
+	if [ "$running" = "true" ] && [ "$sock_ready" = "true" ]; then
+		local resp code body
+		resp="$(curl -sS --max-time 4 --unix-socket "$MESH_SOCK" -w '\n%{http_code}' 'http://localhost/status' 2>&1)"
+		code="$(printf '%s\n' "$resp" | tail -n1)"
+		body="$(printf '%s\n' "$resp" | sed '$d')"
+		case "$code" in
+			2*)
+				case "$body" in
+					'{'*) status_json="$body" ;;
+				esac
+				;;
+		esac
+	fi
+
+	printf '{"main_enabled":%s,"gateway_enabled":%s,"binary_ok":%s,"running":%s,"pid":"%s","rss_kb":%d,"detail":%s}\n' \
+		"$([ "$main_en" = "1" ] && echo true || echo false)" \
+		"$([ "$gw_en" = "1" ] && echo true || echo false)" \
+		"$bin_ok" \
+		"$running" \
+		"$(json_escape "$pid")" \
+		"$rss_kb" \
+		"$status_json"
+}
+
+collect_mesh_status() {
+	config_load yamabiko
+	local main_en mesh_en gw_en bin
+	config_get main_en main enabled "0"
+	config_get mesh_en mesh enabled "0"
+	config_get gw_en gateway enabled "0"
+	config_get bin main binary "/usr/bin/yamabiko"
+
+	local bin_ok="false"
+	[ -x "$bin" ] && bin_ok="true"
+
+	local pid="" running="false" sock_ready="false" rss_kb=0
+	if pid="$(get_pid_for_cfg "$MESH_CFG")" || pid="$(get_pid_for_cfg "$GW_CFG")"; then
 		running="true"
 		rss_kb="$(get_rss_kb "$pid")"
 		[ -z "$rss_kb" ] && rss_kb=0
@@ -113,9 +164,10 @@ collect_mesh_status() {
 		esac
 	fi
 
-	printf '{"main_enabled":%s,"mesh_enabled":%s,"binary_ok":%s,"running":%s,"sock_ready":%s,"pid":"%s","rss_kb":%d,"error":"%s","mesh":%s}\n' \
+	printf '{"main_enabled":%s,"mesh_enabled":%s,"gateway_enabled":%s,"binary_ok":%s,"running":%s,"sock_ready":%s,"pid":"%s","rss_kb":%d,"error":"%s","mesh":%s}\n' \
 		"$([ "$main_en" = "1" ] && echo true || echo false)" \
 		"$([ "$mesh_en" = "1" ] && echo true || echo false)" \
+		"$([ "$gw_en" = "1" ] && echo true || echo false)" \
 		"$bin_ok" \
 		"$running" \
 		"$sock_ready" \
@@ -131,8 +183,11 @@ collect_status() {
 	config_get enabled main enabled "0"
 	config_get bin main binary "/usr/bin/yamabiko"
 
-	local bin_ok="false"
-	[ -x "$bin" ] && bin_ok="true"
+	local bin_ok="false" ver=""
+	if [ -x "$bin" ]; then
+		bin_ok="true"
+		ver="$(get_core_version "$bin")"
+	fi
 
 	local total_running=0
 	local total_enabled=0
@@ -183,18 +238,33 @@ collect_status() {
 
 	config_foreach inspect_inst instance
 
-	printf '{"enabled":%s,"binary_ok":%s,"running_count":%d,"enabled_count":%d,"total_rss_kb":%d,"instances":[%s]}\n' \
+	printf '{"enabled":%s,"binary_ok":%s,"version":"%s","running_count":%d,"enabled_count":%d,"total_rss_kb":%d,"instances":[%s]}\n' \
 		"$([ "$enabled" = "1" ] && echo true || echo false)" \
 		"$bin_ok" \
+		"$(json_escape "$ver")" \
 		"$total_running" \
 		"$total_enabled" \
 		"$total_rss_kb" \
 		"$items"
 }
 
+collect_logs() {
+	local n="$1"
+	case "$n" in
+		''|*[!0-9]*) n=200 ;;
+	esac
+	[ "$n" -gt 500 ] && n=500
+	[ "$n" -lt 10 ] && n=10
+	local text
+	text="$(logread 2>/dev/null | grep -iE 'yamabiko|tsubasa' | tail -n "$n")"
+	json_init
+	json_add_string "log" "$text"
+	json_dump
+}
+
 case "$1" in
 	list)
-		printf '{"status":{},"restart":{},"mesh_status":{},"mesh_join":{"line":"str","name":"str"},"mesh_new":{"name":"str"},"mesh_leave":{"shared":"str"},"mesh_ask":{"payload":"str"}}\n'
+		printf '{"status":{},"restart":{},"gateway_status":{},"mesh_status":{},"mesh_join":{"line":"str","name":"str"},"mesh_new":{"name":"str"},"mesh_leave":{"shared":"str"},"mesh_ask":{"payload":"str"},"logs":{"lines":0},"check_update":{},"do_update":{}}\n'
 		;;
 	call)
 		case "$2" in
@@ -205,6 +275,9 @@ case "$1" in
 				/etc/init.d/yamabiko restart >/dev/null 2>&1
 				sleep 2
 				collect_status
+				;;
+			gateway_status)
+				collect_gateway_status
 				;;
 			mesh_status)
 				collect_mesh_status
@@ -240,6 +313,18 @@ case "$1" in
 				json_load "$input"
 				json_get_var payload payload "{}"
 				mesh_http_post "/mesh" "$payload"
+				;;
+			logs)
+				read -r input
+				json_load "$input"
+				json_get_var lines lines "200"
+				collect_logs "$lines"
+				;;
+			check_update)
+				/usr/libexec/yamabiko-update check
+				;;
+			do_update)
+				/usr/libexec/yamabiko-update update
 				;;
 		esac
 		;;

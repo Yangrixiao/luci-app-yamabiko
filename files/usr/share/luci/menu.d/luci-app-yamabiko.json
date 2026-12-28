@@ -18,12 +18,28 @@
 			"path": "yamabiko/main"
 		}
 	},
+	"admin/services/yamabiko/gateway": {
+		"title": "TUN 网关",
+		"order": 15,
+		"action": {
+			"type": "view",
+			"path": "yamabiko/gateway"
+		}
+	},
 	"admin/services/yamabiko/mesh": {
 		"title": "Mesh 组网",
 		"order": 20,
 		"action": {
 			"type": "view",
 			"path": "yamabiko/mesh"
+		}
+	},
+	"admin/services/yamabiko/logs": {
+		"title": "运行日志",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "yamabiko/logs"
 		}
 	}
 }

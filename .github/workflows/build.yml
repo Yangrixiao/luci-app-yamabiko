@@ -1,0 +1,76 @@
+name: Build OpenWrt Packages
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Package version (default: 1.2.0)'
+        required: false
+        default: '1.2.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Determine version
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF#refs/tags/v}"
+          elif [ -n "${{ github.event.inputs.version }}" ]; then
+            VER="${{ github.event.inputs.version }}"
+          else
+            VER="1.2.0"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Syntax checks
+        run: |
+          sh -n files/etc/init.d/yamabiko
+          sh -n files/usr/bin/yamabiko-watchdog
+          sh -n files/usr/libexec/yamabiko-update
+          sh -n files/usr/libexec/rpcd/luci.yamabiko
+          python3 -m json.tool files/usr/share/luci/menu.d/luci-app-yamabiko.json >/dev/null
+          python3 -m json.tool files/usr/share/rpcd/acl.d/luci-app-yamabiko.json >/dev/null
+          for f in files/www/luci-static/resources/view/yamabiko/*.js; do
+            node --check "$f"
+          done
+
+      - name: Build .ipk (OpenWrt 23.05 / 24.10)
+        run: bash scripts/build-ipk.sh "${{ steps.ver.outputs.version }}" dist
+
+      - name: Build .apk (OpenWrt 25.12+ / SNAPSHOT)
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work alpine:edge sh -c '
+            sh scripts/build-apk.sh "${VERSION}" dist
+          '
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist
+          sha256sum *.ipk *.apk > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: luci-app-yamabiko-${{ steps.ver.outputs.version }}
+          path: dist/*
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

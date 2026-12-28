@@ -1,39 +1,35 @@
 # luci-app-yamabiko
 
-轻量级 OpenWrt / ImmortalWrt **[yamabiko](https://github.com/AFK-in-RL/yamabiko)（[tsubasa](https://github.com/AFK-in-RL/tsubasa) 客户端）**多实例管理 LuCI 插件。
+[![Build](https://github.com/Yangrixiao/luci-app-yamabiko/actions/workflows/build.yml/badge.svg)](https://github.com/Yangrixiao/luci-app-yamabiko/actions/workflows/build.yml)
 
-在路由器本机通过 OpenWrt 原生 `procd` 托管多个 `yamabiko` SOCKS5 隧道实例，轻松对接 `honk` / `dae` / `mihomo` / `sing-box` 等透明代理内核，让局域网所有设备共享 `tsubasa` 的 **FEC 前向纠错、多路径选优、混淆与 QUIC 伪装**能力。
+轻量级 OpenWrt / ImmortalWrt **[yamabiko](https://github.com/AFK-in-RL/yamabiko)（[tsubasa](https://github.com/AFK-in-RL/tsubasa) 客户端）**全功能 LuCI 管理插件。
+
+同时支持 **多实例 SOCKS5 隧道**（对接 `honk` / `dae` / `mihomo`）、**可选单实例 TUN 全局网关 + 国内外分流**、**去中心化 Mesh 组网**、**网页端一键更新核心**、**实时日志查看** 与 **内存上限 + DDNS/泄漏自愈看门狗**。
 
 ## 核心特性
 
-- **多实例管理**：支持在 LuCI 网页端（**服务 → Yamabiko → 隧道实例**）增删改查、单独启停多个 SOCKS5 隧道实例。
-- **去中心化 Mesh 组网**（需 `yamabiko v313.05+`）：新增 **服务 → Yamabiko → Mesh 组网** 标签页，以纯 Mesh 适配器模式（`nodes = []`、`dns = []`）独立运行，不接管默认路由与 DNS，可与 `honk` / `dae` 等透明代理安全共存；支持粘贴 `tsubasa-join:...` 加入网络、一键创建新 Mesh、查看全网节点 RTT/丢包拓扑、编辑节点子网（`behind`）、签发邀请码与单服务共享码。
-- **完整参数支持**：服务端地址、预共享密码（密文隐藏）、SOCKS5 监听地址、并发路径数（`paths`）、传输模式（`udp` / `faketcp-auto` / `faketcp` / `auto`）、FEC 纠错、混淆（`obfs`）及 Chrome QUIC 伪装（`look = quic`）。
-- **实时状态监控**：顶部展示运行实例数与总内存占用，每条规则实时显示运行状态（`已就绪` / `握手中…` / `已禁用`）、PID、内存占用与并发路径数。
-- **原生 `procd` 托管**：配置存于 `/etc/config/yamabiko`（`chmod 600`），运行时自动生成 `/var/etc/yamabiko/<name>.toml`（`chmod 600`），进程异常自动拉起，保存并应用立即生效。
+- **隧道实例（多实例 SOCKS5 / HTTP）**：在 **服务 → Yamabiko → 隧道实例** 增删改查、单独启停多个隧道实例；弹窗按「基本 / 传输与伪装 / 高级」分页，新增自动递增监听端口；支持备用出口故障转移（`extra_exits`）、`streams.udp`、`max-rate`、`conn-window`、FEC 纠错、混淆及 Chrome QUIC 伪装。
+- **可选单实例 TUN 网关 + 国内外分流**：在 **服务 → Yamabiko → TUN 网关** 可一键启用 `adapter + gateway = true` 透明网关模式，内置 `route.domestic = "cn"` 中国大陆直连分流（默认关闭，使用 `honk` / `dae` 等透明代理时保持关闭即可；若同时开启 Mesh，自动复用同一 TUN 适配器）。
+- **去中心化 Mesh 组网（`v313.05+`）**：在 **服务 → Yamabiko → Mesh 组网** 以纯 Mesh 模式（`nodes = []`、`dns = []`）加入 `tsubasa` Mesh，不接管默认路由与 DNS；支持查看全网节点 RTT/丢包拓扑、编辑节点子网（`behind`）、签发邀请码与单服务共享码。
+- **网页端一键检查 & 更新核心**：顶部点击「检查核心更新」自动经可用 SOCKS5 通道（或直连）检查官方最新 Release，校验 `SHA256SUMS`、备份旧版 `.bak` 并热替换重启。
+- **实时运行日志**：在 **服务 → Yamabiko → 运行日志** 查看 `yamabiko` / `yamabiko-watchdog` 日志，支持关键字过滤与每 5 秒自动刷新。
+- **稳定性保护**：每个进程自动注入 `GOMEMLIMIT` 内存软上限，并附带每 5 分钟巡检的 `yamabiko-watchdog`（自动检测 DDNS 公网 IP 变更及异常 FD/内存泄漏并自愈重启）。
 
-## 环境要求
+## 安装方式
 
-- OpenWrt 23.05+ / ImmortalWrt（现代 LuCI JS 前端）
-- 已将对应架构的 `yamabiko` 二进制放置于 `/usr/bin/yamabiko`（可从 [AFK-in-RL/yamabiko Releases](https://github.com/AFK-in-RL/yamabiko/releases) 下载，例如 ARM64 路由器选 `linux-arm64`）
+### 方式一：安装 `.ipk` / `.apk` 软件包（推荐）
 
-## 快速安装
-
-### 1. 在路由器上放置 `yamabiko` 二进制
+从 [Releases](https://github.com/Yangrixiao/luci-app-yamabiko/releases) 下载对应格式安装包：
 
 ```sh
-# 以 linux-arm64 为例（请替换为最新版本号与对应架构）
-VER="310.30"
-wget -O /tmp/yamabiko.tar.gz "https://github.com/AFK-in-RL/yamabiko/releases/download/v${VER}/yamabiko-${VER}-linux-arm64.tar.gz"
-tar -xzf /tmp/yamabiko.tar.gz -C /tmp
-mv /tmp/yamabiko /usr/bin/yamabiko
-chmod 755 /usr/bin/yamabiko
-rm -f /tmp/yamabiko.tar.gz
+# OpenWrt 23.05 / 24.10 (opkg)
+opkg install luci-app-yamabiko_*.ipk
+
+# OpenWrt 25.12+ / SNAPSHOT (apk)
+apk add --allow-untrusted ./luci-app-yamabiko-*.apk
 ```
 
-### 2. 部署 `luci-app-yamabiko`
-
-#### 方式一：在本地电脑一键部署到路由器
+### 方式二：通过脚本一键部署
 
 ```bash
 git clone https://github.com/Yangrixiao/luci-app-yamabiko.git
@@ -41,62 +37,37 @@ cd luci-app-yamabiko
 ./install.sh root@192.168.1.1
 ```
 
-> 若路由器上已存在 `/etc/config/yamabiko`，安装脚本会自动保留原有配置。
-
-#### 方式二：在路由器 SSH 内直接安装
-
-```sh
-wget -O /tmp/luci-yamabiko.tar.gz https://github.com/Yangrixiao/luci-app-yamabiko/archive/refs/heads/main.tar.gz
-mkdir -p /tmp/luci-yamabiko-src
-tar -xzf /tmp/luci-yamabiko.tar.gz -C /tmp/luci-yamabiko-src --strip-components=1
-[ -f /etc/config/yamabiko ] && cp /etc/config/yamabiko /tmp/yamabiko.cfg.bak
-cp -a /tmp/luci-yamabiko-src/files/* /
-[ -f /tmp/yamabiko.cfg.bak ] && mv /tmp/yamabiko.cfg.bak /etc/config/yamabiko
-chmod 755 /etc/init.d/yamabiko /usr/libexec/rpcd/luci.yamabiko
-chmod 600 /etc/config/yamabiko
-/etc/init.d/yamabiko enable
-/etc/init.d/rpcd restart
-rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache /tmp/luci-yamabiko.tar.gz /tmp/luci-yamabiko-src
-```
-
-安装完成后强制刷新（或重新登录）LuCI 后台，在 **服务 → Yamabiko** 中配置实例即可。
+> 若路由器上尚未放置 `/usr/bin/yamabiko`，可从 [AFK-in-RL/yamabiko Releases](https://github.com/AFK-in-RL/yamabiko/releases) 下载对应架构（`linux-arm64` / `linux-amd64`）放入 `/usr/bin/yamabiko` 并 `chmod 755`，之后即可直接在 LuCI 页面一键在线更新。
 
 ## 与透明代理（如 `dae` / `honk`）配合防环路
-
-在路由规则顶部放行 `yamabiko` 进程及其服务端 UDP 端口（避免出站隧道流量被透明代理拦截成环）：
 
 ```dae
 pname(yamabiko) -> direct(must)
 l4proto(udp) && dport(15300-15307) -> direct(must)
 ```
 
-随后在节点列表中以本机 SOCKS5 方式接入即可：
+随后将节点以本机 SOCKS5 接入即可：`node_a_tsubasa: 'socks5://127.0.0.1:10808'`。
 
-```dae
-node_a_tsubasa: 'socks5://127.0.0.1:10808'
+## 本地打包
+
+```bash
+# 无 OpenWrt SDK 打包 .ipk
+./scripts/build-ipk.sh 1.2.0
+
+# 使用 apk-tools 3.x (如 Alpine edge) 打包 .apk
+./scripts/build-apk.sh 1.2.0
 ```
 
 ## 常用调试命令
 
 ```sh
-# 重启全部实例
 /etc/init.d/yamabiko restart
-
-# 查看隧道实例 / Mesh 实时状态
 ubus call luci.yamabiko status
 ubus call luci.yamabiko mesh_status
-
-# 查看运行日志
+ubus call luci.yamabiko gateway_status
+ubus call luci.yamabiko check_update
 logread | grep -i yamabiko | tail -n 30
 ```
-
-## 卸载
-
-```bash
-./uninstall.sh root@192.168.1.1
-```
-
-卸载会停用服务并移除插件文件（保留 `/usr/bin/yamabiko` 与 `/etc/config/yamabiko` 备份）。
 
 ## License
 
