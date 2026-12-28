@@ -8,9 +8,9 @@
 var callStatus = rpc.declare({ object: 'luci.yamabiko', method: 'status' });
 var callGatewayStatus = rpc.declare({ object: 'luci.yamabiko', method: 'gateway_status' });
 var callMeshStatus = rpc.declare({ object: 'luci.yamabiko', method: 'mesh_status' });
-var callConfigList = rpc.declare({ object: 'luci.yamabiko', method: 'config_list' });
 var callGatewaySwitch = rpc.declare({ object: 'luci.yamabiko', method: 'gateway_switch', params: [ 'exit', 'lane' ] });
 var callRestart = rpc.declare({ object: 'luci.yamabiko', method: 'restart' });
+var callRestartRender = rpc.declare({ object: 'luci.yamabiko', method: 'restart_render' });
 var callCheckUpdate = rpc.declare({ object: 'luci.yamabiko', method: 'check_update' });
 var callDoUpdate = rpc.declare({ object: 'luci.yamabiko', method: 'do_update' });
 
@@ -84,7 +84,7 @@ function handleCheckCoreUpdate() {
 	});
 }
 
-function renderDashboard(st, gw, ms, cfg, onRestart) {
+function renderDashboard(st, gw, ms, onRestart) {
 	var topBadges = [];
 	if (!st.binary_ok) {
 		topBadges.push(renderBadge('未找到 yamabiko 二进制', '#d32f2f'));
@@ -105,9 +105,7 @@ function renderDashboard(st, gw, ms, cfg, onRestart) {
 		subBadges.push(renderBadge('SOCKS5 实例: 未运行 (0/' + (st.enabled_count || 0) + ')', '#ed6c02'));
 	}
 
-	if (cfg && cfg.custom_enabled) {
-		subBadges.push(renderBadge(cfg.custom_running ? 'config.toml 模式: 运行中' : 'config.toml 模式: 未运行', cfg.custom_running ? '#2e7d32' : '#ed6c02'));
-	} else if (!gw.gateway_enabled) {
+	if (!gw.gateway_enabled) {
 		subBadges.push(renderBadge('TUN 网关: 已关闭', '#757575'));
 	} else if (gw.running) {
 		var exitName = (gw.detail && gw.detail.active) ? (' · ' + gw.detail.active) : '';
@@ -116,7 +114,7 @@ function renderDashboard(st, gw, ms, cfg, onRestart) {
 		subBadges.push(renderBadge('TUN 网关: 未运行', '#d32f2f'));
 	}
 
-	if (!ms.mesh_enabled && !(cfg && cfg.custom_enabled)) {
+	if (!ms.mesh_enabled) {
 		subBadges.push(renderBadge('Mesh 组网: 已关闭', '#757575'));
 	} else if (ms.running && ms.mesh && ms.mesh.state === 'in') {
 		var cnt = Array.isArray(ms.mesh.nodes) ? ms.mesh.nodes.length : 0;
@@ -187,8 +185,7 @@ return view.extend({
 			uci.load('yamabiko'),
 			callStatus().catch(function() { return { tunnels_enabled: true, binary_ok: false, version: '', running_count: 0, enabled_count: 0, total_rss_kb: 0, instances: [] }; }),
 			callGatewayStatus().catch(function() { return { gateway_enabled: false, running: false, rss_kb: 0, detail: null }; }),
-			callMeshStatus().catch(function() { return { mesh_enabled: false, running: false, rss_kb: 0, mesh: null }; }),
-			callConfigList().catch(function() { return { custom_enabled: false, custom_running: false }; })
+			callMeshStatus().catch(function() { return { mesh_enabled: false, running: false, rss_kb: 0, mesh: null }; })
 		]);
 	},
 
@@ -196,12 +193,11 @@ return view.extend({
 		var st = data[1] || {};
 		var gw = data[2] || {};
 		var ms = data[3] || {};
-		var cfg = data[4] || {};
 
 		var m = new form.Map('yamabiko', 'Yamabiko 基本设置',
-			'在此查看服务总览、检查更新核心并控制各功能模块。SOCKS5 实例、TUN 网关、Mesh 组网与自定义 config.toml 均可按需独立启停。');
+			'在此查看服务总览、检查更新核心并控制基础参数。界面配置保存后自动写入 /etc/yamabiko/config.toml。');
 
-		var s = m.section(form.NamedSection, 'main', 'global', '基础与模式设置');
+		var s = m.section(form.NamedSection, 'main', 'global', '基础设置');
 		s.addremove = false;
 		s.anonymous = false;
 
@@ -210,11 +206,6 @@ return view.extend({
 		o.rmempty = false;
 		o.default = '1';
 		o.description = '在「节点与分流 → SOCKS5 实例」中管理多个本地代理端口，可对接 honk / dae / nikki，不修改系统路由。';
-
-		o = s.option(form.Flag, 'custom_enabled', '启用自定义配置文件 (/etc/yamabiko/config.toml)');
-		o.rmempty = false;
-		o.default = '0';
-		o.description = '开启后直接使用「配置文件」页维护的 /etc/yamabiko/config.toml 启动主实例（替代 TUN 网关与 Mesh 的表单生成逻辑）。';
 
 		o = s.option(form.Value, 'binary', '核心二进制路径');
 		o.default = '/usr/bin/yamabiko';
@@ -238,7 +229,7 @@ return view.extend({
 
 		return m.render().then(function(mapEl) {
 			return E('div', {}, [
-				renderDashboard.call(self, st, gw, ms, cfg, doRestart),
+				renderDashboard.call(self, st, gw, ms, doRestart),
 				mapEl
 			]);
 		});
@@ -248,9 +239,9 @@ return view.extend({
 		return this.handleSave(ev).then(function() {
 			return ui.changes.apply(mode == '0');
 		}).then(function() {
-			return callRestart();
+			return callRestartRender();
 		}).then(function() {
-			ui.addNotification(null, E('p', '基本设置已保存并重启 Yamabiko'), 'info');
+			ui.addNotification(null, E('p', '基本设置已写入 config.toml 并重启 Yamabiko'), 'info');
 			setTimeout(function() { window.location.reload(); }, 1000);
 		}).catch(function(err) {
 			ui.addNotification(null, E('p', '应用失败: ' + (err.message || err)), 'error');

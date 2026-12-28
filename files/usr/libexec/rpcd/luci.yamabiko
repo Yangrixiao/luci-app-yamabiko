@@ -4,9 +4,7 @@
 . /lib/functions.sh
 . /usr/share/libubox/jshn.sh
 
-MESH_CFG="/etc/yamabiko/mesh.toml"
-GW_CFG="/etc/yamabiko/gateway.toml"
-CUSTOM_CFG="/etc/yamabiko/config.toml"
+CONFIG_TOML="/etc/yamabiko/config.toml"
 MESH_SOCK="/var/run/yamabiko-mesh.sock"
 
 json_escape() {
@@ -94,7 +92,7 @@ collect_gateway_status() {
 	[ -x "$bin" ] && bin_ok="true"
 
 	local pid="" running="false" sock_ready="false" rss_kb=0
-	if pid="$(get_pid_for_cfg "$GW_CFG")"; then
+	if [ "$gw_en" = "1" ] && pid="$(get_pid_for_cfg "$CONFIG_TOML")"; then
 		running="true"
 		rss_kb="$(get_rss_kb "$pid")"
 		[ -z "$rss_kb" ] && rss_kb=0
@@ -151,7 +149,7 @@ collect_mesh_status() {
 	[ -x "$bin" ] && bin_ok="true"
 
 	local pid="" running="false" sock_ready="false" rss_kb=0
-	if pid="$(get_pid_for_cfg "$MESH_CFG")" || pid="$(get_pid_for_cfg "$GW_CFG")" || pid="$(get_pid_for_cfg "$CUSTOM_CFG")"; then
+	if pid="$(get_pid_for_cfg "$CONFIG_TOML")"; then
 		running="true"
 		rss_kb="$(get_rss_kb "$pid")"
 		[ -z "$rss_kb" ] && rss_kb=0
@@ -278,73 +276,17 @@ collect_logs() {
 	json_dump
 }
 
-collect_config_list() {
-	config_load yamabiko
-	local cen
-	config_get cen main custom_enabled "0"
-
-	local custom_exists="false"
-	[ -f "$CUSTOM_CFG" ] && custom_exists="true"
-
-	local custom_running="false" custom_pid=""
-	if custom_pid="$(get_pid_for_cfg "$CUSTOM_CFG")"; then
-		custom_running="true"
-	fi
-
-	local files="" first=1 f
-	_add_f() {
-		local path="$1" label="$2" editable="$3"
-		local sep=""
-		[ "$first" = "0" ] && sep=","
-		first=0
-		files="${files}${sep}{\"path\":\"$(json_escape "$path")\",\"label\":\"$(json_escape "$label")\",\"editable\":${editable}}"
-	}
-
-	_add_f "$CUSTOM_CFG" "config.toml（自定义配置 · 可编辑）" "true"
-	[ -f "$GW_CFG" ] && _add_f "$GW_CFG" "gateway.toml（TUN 网关 · 自动生成）" "false"
-	[ -f "$MESH_CFG" ] && _add_f "$MESH_CFG" "mesh.toml（Mesh 组网 · 自动生成）" "false"
-	for f in /var/etc/yamabiko/*.toml; do
-		[ -f "$f" ] || continue
-		_add_f "$f" "$(basename "$f")（隧道实例 · 自动生成）" "false"
-	done
-
-	printf '{"custom_enabled":%s,"custom_exists":%s,"custom_running":%s,"custom_pid":"%s","files":[%s]}\n' \
-		"$([ "$cen" = "1" ] && echo true || echo false)" \
-		"$custom_exists" \
-		"$custom_running" \
-		"$(json_escape "$custom_pid")" \
-		"$files"
-}
-
-validate_toml_path() {
-	local p="$1"
-	case "$p" in
-		*..*|"") return 1 ;;
-		/etc/yamabiko/*.toml|/var/etc/yamabiko/*.toml) return 0 ;;
-		*) return 1 ;;
-	esac
-}
-
 handle_config_read() {
-	local file="$1"
-	if ! validate_toml_path "$file"; then
-		printf '{"ok":false,"error":"非法配置文件路径"}\n'
-		return 0
-	fi
-	local editable="false"
-	[ "$file" = "$CUSTOM_CFG" ] && editable="true"
 	local content=""
-	if [ -r "$file" ]; then
-		content="$(cat "$file")"
+	if [ ! -f "$CONFIG_TOML" ]; then
+		/etc/init.d/yamabiko render >/dev/null 2>&1 || true
+	fi
+	if [ -r "$CONFIG_TOML" ]; then
+		content="$(cat "$CONFIG_TOML")"
 	fi
 	json_init
 	json_add_boolean "ok" 1
-	json_add_string "file" "$file"
-	if [ "$editable" = "true" ]; then
-		json_add_boolean "editable" 1
-	else
-		json_add_boolean "editable" 0
-	fi
+	json_add_string "file" "$CONFIG_TOML"
 	json_add_string "content" "$content"
 	json_dump
 }
@@ -353,21 +295,21 @@ handle_config_write() {
 	local content="$1" do_restart="$2"
 	mkdir -p /etc/yamabiko
 	chmod 700 /etc/yamabiko
-	[ -f "$CUSTOM_CFG" ] && cp -f "$CUSTOM_CFG" "${CUSTOM_CFG}.bak"
-	printf '%s\n' "$content" > "$CUSTOM_CFG"
-	chmod 600 "$CUSTOM_CFG"
+	[ -f "$CONFIG_TOML" ] && cp -f "$CONFIG_TOML" "${CONFIG_TOML}.bak"
+	printf '%s\n' "$content" > "$CONFIG_TOML"
+	chmod 600 "$CONFIG_TOML"
 	local bytes
-	bytes="$(wc -c < "$CUSTOM_CFG" 2>/dev/null || echo 0)"
+	bytes="$(wc -c < "$CONFIG_TOML" 2>/dev/null || echo 0)"
 	if [ "$do_restart" = "1" ]; then
 		/etc/init.d/yamabiko restart >/dev/null 2>&1 || true
 		sleep 2
 	fi
-	printf '{"ok":true,"file":"%s","bytes":%d}\n' "$CUSTOM_CFG" "$bytes"
+	printf '{"ok":true,"file":"%s","bytes":%d}\n' "$CONFIG_TOML" "$bytes"
 }
 
 case "$1" in
 	list)
-		printf '{"status":{},"restart":{},"gateway_status":{},"gateway_switch":{"exit":"str","lane":"str"},"mesh_status":{},"mesh_join":{"line":"str","name":"str"},"mesh_new":{"name":"str"},"mesh_leave":{"shared":"str"},"mesh_ask":{"payload":"str"},"logs":{"lines":0},"check_update":{},"do_update":{},"config_list":{},"config_read":{"file":"str"},"config_write":{"content":"str","restart":0}}\n'
+		printf '{"status":{},"restart":{},"restart_render":{},"gateway_status":{},"gateway_switch":{"exit":"str","lane":"str"},"mesh_status":{},"mesh_join":{"line":"str","name":"str"},"mesh_new":{"name":"str"},"mesh_leave":{"shared":"str"},"mesh_ask":{"payload":"str"},"logs":{"lines":0},"check_update":{},"do_update":{},"config_read":{},"config_render":{},"config_write":{"content":"str","restart":0}}\n'
 		;;
 	call)
 		case "$2" in
@@ -375,6 +317,12 @@ case "$1" in
 				collect_status
 				;;
 			restart)
+				/etc/init.d/yamabiko restart >/dev/null 2>&1
+				sleep 2
+				collect_status
+				;;
+			restart_render)
+				/etc/init.d/yamabiko render >/dev/null 2>&1
 				/etc/init.d/yamabiko restart >/dev/null 2>&1
 				sleep 2
 				collect_status
@@ -440,14 +388,12 @@ case "$1" in
 			do_update)
 				/usr/libexec/yamabiko-update update
 				;;
-			config_list)
-				collect_config_list
-				;;
 			config_read)
-				read -r input
-				json_load "$input"
-				json_get_var file file "$CUSTOM_CFG"
-				handle_config_read "$file"
+				handle_config_read
+				;;
+			config_render)
+				/etc/init.d/yamabiko render >/dev/null 2>&1 || true
+				handle_config_read
 				;;
 			config_write)
 				read -r input

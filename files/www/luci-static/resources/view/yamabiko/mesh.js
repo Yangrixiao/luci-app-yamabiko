@@ -10,9 +10,9 @@ var callMeshStatus = rpc.declare({
 	method: 'mesh_status'
 });
 
-var callRestart = rpc.declare({
+var callRestartRender = rpc.declare({
 	object: 'luci.yamabiko',
-	method: 'restart'
+	method: 'restart_render'
 });
 
 var callMeshJoin = rpc.declare({
@@ -529,7 +529,7 @@ return view.extend({
 		o.rmempty = false;
 
 		var doRestart = function() {
-			return callRestart().then(function() {
+			return callRestartRender().then(function() {
 				ui.addNotification(null, E('p', 'Yamabiko 服务已重启'), 'info');
 				setTimeout(reloadPage, 1000);
 			}).catch(function(err) {
@@ -567,9 +567,9 @@ return view.extend({
 		return this.handleSave(ev).then(function() {
 			return ui.changes.apply(mode == '0');
 		}).then(function() {
-			return callRestart();
+			return callRestartRender();
 		}).then(function() {
-			ui.addNotification(null, E('p', 'Mesh 设置已保存并重启 Yamabiko'), 'info');
+			ui.addNotification(null, E('p', 'Mesh 设置已写入 config.toml 并重启 Yamabiko'), 'info');
 			setTimeout(function() { window.location.reload(); }, 1000);
 		}).catch(function(err) {
 			ui.addNotification(null, E('p', '应用失败: ' + (err.message || err)), 'error');

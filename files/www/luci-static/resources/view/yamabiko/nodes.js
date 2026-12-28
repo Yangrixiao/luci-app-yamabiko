@@ -8,7 +8,7 @@
 var callStatus = rpc.declare({ object: 'luci.yamabiko', method: 'status' });
 var callGatewayStatus = rpc.declare({ object: 'luci.yamabiko', method: 'gateway_status' });
 var callGatewaySwitch = rpc.declare({ object: 'luci.yamabiko', method: 'gateway_switch', params: [ 'exit', 'lane' ] });
-var callRestart = rpc.declare({ object: 'luci.yamabiko', method: 'restart' });
+var callRestartRender = rpc.declare({ object: 'luci.yamabiko', method: 'restart_render' });
 
 function renderBadge(text, bg, fg) {
 	return E('span', {
@@ -383,16 +383,15 @@ return view.extend({
 			}
 			// directSecs: [0]=instance, [1]=gateway, [2]=gw_node, [3]=gw_lane, [4]=gw_rule
 			var groups = {
-				socks: [ directSecs[0] ],
-				tun:   [ directSecs[2], directSecs[3] ],
-				rules: [ directSecs[1], directSecs[4] ]
+				tun:   [ directSecs[1], directSecs[2], directSecs[3], directSecs[4] ],
+				socks: [ directSecs[0] ]
 			};
 
-			var activeTab = window.sessionStorage.getItem('yamabiko_nodes_tab') || 'socks';
+			var activeTab = window.sessionStorage.getItem('yamabiko_nodes_tab') || 'tun';
+			if (!groups[activeTab]) activeTab = 'tun';
 			var tabDefs = [
-				{ id: 'socks', label: 'SOCKS5 实例 (' + (statusData.running_count || 0) + '/' + (statusData.enabled_count || 0) + ')' },
-				{ id: 'tun',   label: 'TUN 节点与通道 (' + nodeNames.length + ')' },
-				{ id: 'rules', label: 'TUN 网关与分流规则' }
+				{ id: 'tun',   label: 'TUN 网关与分流 (' + nodeNames.length + ' 节点)' },
+				{ id: 'socks', label: 'SOCKS5 实例 (' + (statusData.running_count || 0) + '/' + (statusData.enabled_count || 0) + ')' }
 			];
 
 			var tabBtns = {};
@@ -458,9 +457,9 @@ return view.extend({
 		return this.handleSave(ev).then(function() {
 			return ui.changes.apply(mode == '0');
 		}).then(function() {
-			return callRestart();
+			return callRestartRender();
 		}).then(function() {
-			ui.addNotification(null, E('p', '节点与分流配置已保存并重启 Yamabiko'), 'info');
+			ui.addNotification(null, E('p', '节点与分流配置已写入 config.toml 并重启 Yamabiko'), 'info');
 			window.location.reload();
 		}).catch(function(err) {
 			ui.addNotification(null, E('p', '应用失败: ' + (err.message || err)), 'error');

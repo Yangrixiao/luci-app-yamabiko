@@ -3,12 +3,12 @@
 START=94
 STOP=15
 USE_PROCD=1
+EXTRA_COMMANDS="render"
+EXTRA_HELP="	render  Render UCI settings into /etc/yamabiko/config.toml"
 
 CONF_DIR="/var/etc/yamabiko"
-MESH_BASE_DIR="/etc/yamabiko"
-MESH_CFG="${MESH_BASE_DIR}/mesh.toml"
-GW_CFG="${MESH_BASE_DIR}/gateway.toml"
-CUSTOM_CFG="${MESH_BASE_DIR}/config.toml"
+BASE_DIR="/etc/yamabiko"
+CONFIG_TOML="${BASE_DIR}/config.toml"
 MESH_SOCK="/var/run/yamabiko-mesh.sock"
 CRON_FILE="/etc/crontabs/root"
 CRON_TAG="# luci-app-yamabiko-watchdog"
@@ -49,7 +49,6 @@ cleanup_gateway_firewall() {
 	if command -v nft >/dev/null 2>&1; then
 		nft delete table inet "$NFT_TABLE" 2>/dev/null || true
 		nft delete table inet "$NFT_ACL_TABLE" 2>/dev/null || true
-		# Remove tagged rules inserted into OpenWrt fw4 forward chain
 		local h
 		for h in $(nft -a list chain inet fw4 forward 2>/dev/null | awk '/comment "yamabiko_gw"/{print $NF}'); do
 			nft delete rule inet fw4 forward handle "$h" 2>/dev/null || true
@@ -59,13 +58,81 @@ cleanup_gateway_firewall() {
 	ip route flush table "$ACL_RT_TABLE" 2>/dev/null || true
 }
 
+setup_gateway_firewall() {
+	local tun_dev="${1:-yamabiko0}"
+	local first_dns="${2:-1.1.1.1}"
+	local acl_mode="${3:-off}"
+	local acl_ips="${4:-}"
+	local acl_gw="${5:-1}"
+	local ipv6_mode="${6:-block}"
+	command -v nft >/dev/null 2>&1 || return 0
+	cleanup_gateway_firewall
+
+	local dns_dnat=""
+	if ! command -v iptables >/dev/null 2>&1 && [ -n "$first_dns" ]; then
+		local nft_ips="" item old_ifs="$IFS"
+		IFS=','
+		for item in $acl_ips; do
+			item="$(printf '%s' "$item" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+			[ -n "$item" ] || continue
+			[ -n "$nft_ips" ] && nft_ips="${nft_ips}, "
+			nft_ips="${nft_ips}${item}"
+		done
+		IFS="$old_ifs"
+
+		if [ "$acl_gw" = "1" ] && [ "$acl_mode" = "allow" ] && [ -n "$nft_ips" ]; then
+			dns_dnat="iifname \"br-lan\" ip saddr { ${nft_ips} } udp dport 53 dnat ip to ${first_dns}:53
+		iifname \"br-lan\" ip saddr { ${nft_ips} } tcp dport 53 dnat ip to ${first_dns}:53"
+		elif [ "$acl_gw" = "1" ] && [ "$acl_mode" = "deny" ] && [ -n "$nft_ips" ]; then
+			dns_dnat="iifname \"br-lan\" ip saddr != { ${nft_ips} } udp dport 53 dnat ip to ${first_dns}:53
+		iifname \"br-lan\" ip saddr != { ${nft_ips} } tcp dport 53 dnat ip to ${first_dns}:53"
+		else
+			dns_dnat="iifname \"br-lan\" udp dport 53 dnat ip to ${first_dns}:53
+		iifname \"br-lan\" tcp dport 53 dnat ip to ${first_dns}:53"
+		fi
+	fi
+
+	local v6_input="" v6_fwd=""
+	if [ "$ipv6_mode" = "block" ]; then
+		v6_input="iifname \"br-lan\" meta nfproto ipv6 udp dport 53 reject with icmpx type admin-prohibited
+		iifname \"br-lan\" meta nfproto ipv6 tcp dport 53 reject with tcp reset"
+		v6_fwd="iifname \"br-lan\" ip6 daddr 2000::/3 reject with icmpx type admin-prohibited"
+	fi
+
+	nft -f - <<EOF 2>/dev/null || true
+table inet ${NFT_TABLE} {
+	chain input {
+		type filter hook input priority filter - 5; policy accept;
+		${v6_input}
+	}
+	chain forward {
+		type filter hook forward priority filter - 5; policy accept;
+		${v6_fwd}
+		oifname "${tun_dev}" tcp flags syn tcp option maxseg size set rt mtu
+		iifname "${tun_dev}" tcp flags syn tcp option maxseg size set rt mtu
+	}
+	chain prerouting {
+		type nat hook prerouting priority dstnat - 5; policy accept;
+		${dns_dnat}
+	}
+	chain postrouting {
+		type nat hook postrouting priority srcnat - 5; policy accept;
+		oifname "${tun_dev}" masquerade
+	}
+}
+EOF
+	if nft list chain inet fw4 forward >/dev/null 2>&1; then
+		nft insert rule inet fw4 forward iifname "${tun_dev}" accept comment \"yamabiko_gw\" 2>/dev/null || true
+		nft insert rule inet fw4 forward oifname "${tun_dev}" accept comment \"yamabiko_gw\" 2>/dev/null || true
+	fi
+}
+
 setup_lan_acl() {
 	local mode="$1" ips_csv="$2" apply_socks="$3" gw_active="$4"
 	[ "$mode" = "allow" ] || [ "$mode" = "deny" ] || return 0
 	[ -n "$ips_csv" ] || return 0
 	command -v nft >/dev/null 2>&1 || return 0
 
-	# Build nft set elements (normalize comma-separated IPs/CIDRs)
 	local nft_ips="" item old_ifs="$IFS"
 	IFS=','
 	for item in $ips_csv; do
@@ -79,7 +146,6 @@ setup_lan_acl() {
 
 	local preroute_rule=""
 	if [ "$gw_active" = "1" ]; then
-		# Copy non-TUN default WAN routes into bypass table 198
 		ip route flush table "$ACL_RT_TABLE" 2>/dev/null || true
 		ip route show default 2>/dev/null | grep -v "dev yamabiko0" | while read -r r; do
 			[ -n "$r" ] && ip route add $r table "$ACL_RT_TABLE" 2>/dev/null || true
@@ -97,7 +163,6 @@ setup_lan_acl() {
 		fi
 	fi
 
-	# Optional SOCKS5 LAN port access control (non-loopback listeners only)
 	local socks_ports="" input_rules=""
 	if [ "$apply_socks" = "1" ]; then
 		_collect_lan_socks() {
@@ -143,78 +208,6 @@ table inet ${NFT_ACL_TABLE} {
 EOF
 }
 
-setup_gateway_firewall() {
-	local tun_dev="${1:-yamabiko0}"
-	local first_dns="${2:-1.1.1.1}"
-	local acl_mode="${3:-off}"
-	local acl_ips="${4:-}"
-	local acl_gw="${5:-1}"
-	local ipv6_mode="${6:-block}"
-	command -v nft >/dev/null 2>&1 || return 0
-	cleanup_gateway_firewall
-
-	# When iptables is absent, yamabiko's built-in [gateway] is skipped and nft handles LAN DNS DNAT too
-	local dns_dnat=""
-	if ! command -v iptables >/dev/null 2>&1 && [ -n "$first_dns" ]; then
-		local nft_ips="" item old_ifs="$IFS"
-		IFS=','
-		for item in $acl_ips; do
-			item="$(printf '%s' "$item" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-			[ -n "$item" ] || continue
-			[ -n "$nft_ips" ] && nft_ips="${nft_ips}, "
-			nft_ips="${nft_ips}${item}"
-		done
-		IFS="$old_ifs"
-
-		if [ "$acl_gw" = "1" ] && [ "$acl_mode" = "allow" ] && [ -n "$nft_ips" ]; then
-			dns_dnat="iifname \"br-lan\" ip saddr { ${nft_ips} } udp dport 53 dnat ip to ${first_dns}:53
-		iifname \"br-lan\" ip saddr { ${nft_ips} } tcp dport 53 dnat ip to ${first_dns}:53"
-		elif [ "$acl_gw" = "1" ] && [ "$acl_mode" = "deny" ] && [ -n "$nft_ips" ]; then
-			dns_dnat="iifname \"br-lan\" ip saddr != { ${nft_ips} } udp dport 53 dnat ip to ${first_dns}:53
-		iifname \"br-lan\" ip saddr != { ${nft_ips} } tcp dport 53 dnat ip to ${first_dns}:53"
-		else
-			dns_dnat="iifname \"br-lan\" udp dport 53 dnat ip to ${first_dns}:53
-		iifname \"br-lan\" tcp dport 53 dnat ip to ${first_dns}:53"
-		fi
-	fi
-
-	# When route.ipv6 = "block", reject LAN IPv6 DNS & global IPv6 immediately so clients fall back to IPv4 in <1ms
-	local v6_input="" v6_fwd=""
-	if [ "$ipv6_mode" = "block" ]; then
-		v6_input="iifname \"br-lan\" meta nfproto ipv6 udp dport 53 reject with icmpx type admin-prohibited
-		iifname \"br-lan\" meta nfproto ipv6 tcp dport 53 reject with tcp reset"
-		v6_fwd="iifname \"br-lan\" ip6 daddr 2000::/3 reject with icmpx type admin-prohibited"
-	fi
-
-	nft -f - <<EOF 2>/dev/null || true
-table inet ${NFT_TABLE} {
-	chain input {
-		type filter hook input priority filter - 5; policy accept;
-		${v6_input}
-	}
-	chain forward {
-		type filter hook forward priority filter - 5; policy accept;
-		${v6_fwd}
-		oifname "${tun_dev}" tcp flags syn tcp option maxseg size set rt mtu
-		iifname "${tun_dev}" tcp flags syn tcp option maxseg size set rt mtu
-	}
-	chain prerouting {
-		type nat hook prerouting priority dstnat - 5; policy accept;
-		${dns_dnat}
-	}
-	chain postrouting {
-		type nat hook postrouting priority srcnat - 5; policy accept;
-		oifname "${tun_dev}" masquerade
-	}
-}
-EOF
-	# OpenWrt fw4 forward chain has default drop policy; insert explicit accept for tun_dev
-	if nft list chain inet fw4 forward >/dev/null 2>&1; then
-		nft insert rule inet fw4 forward iifname "${tun_dev}" accept comment \"yamabiko_gw\" 2>/dev/null || true
-		nft insert rule inet fw4 forward oifname "${tun_dev}" accept comment \"yamabiko_gw\" 2>/dev/null || true
-	fi
-}
-
 format_toml_array() {
 	local raw="$1"
 	local out="" item
@@ -247,6 +240,179 @@ build_node_uri() {
 		printf 'tsubasa://%s@%s?%s#%s' "$password" "$server" "$q" "$name"
 	else
 		printf 'tsubasa://%s@%s#%s' "$password" "$server" "$name"
+	fi
+}
+
+render() {
+	config_load yamabiko
+	local gw_en mesh_en find_opt
+	config_get gw_en gateway enabled "0"
+	config_get mesh_en mesh enabled "0"
+	config_get find_opt mesh find "1"
+
+	mkdir -p "$BASE_DIR"
+	chmod 700 "$BASE_DIR"
+
+	if [ "$gw_en" = "1" ]; then
+		local active tun_addr domestic ipv6 dns domestic_dns auto_probe direct_cidrs
+		local paths transport fec obfs streams_udp look look_name max_rate conn_window
+		local lan_acl_mode lan_acl_gw
+		config_get active gateway active ""
+		config_get tun_addr gateway tun_addr "10.9.99.2/24"
+		config_get domestic gateway domestic "cn"
+		config_get ipv6 gateway ipv6 "block"
+		config_get dns gateway dns "1.1.1.1,8.8.8.8"
+		config_get domestic_dns gateway domestic_dns "223.5.5.5,119.29.29.29"
+		config_get auto_probe gateway auto_probe "1"
+		config_get direct_cidrs gateway direct ""
+		config_get paths gateway paths "4"
+		config_get transport gateway transport "udp"
+		config_get fec gateway fec "1"
+		config_get obfs gateway obfs "1"
+		config_get streams_udp gateway streams_udp "0"
+		config_get look gateway look ""
+		config_get look_name gateway look_name ""
+		config_get max_rate gateway max_rate ""
+		config_get conn_window gateway conn_window ""
+		config_get lan_acl_mode main lan_acl_mode "off"
+		config_get lan_acl_gw main lan_acl_gateway "1"
+
+		[ -n "$tun_addr" ] || tun_addr="10.9.99.2/24"
+		[ -n "$ipv6" ] || ipv6="block"
+
+		GW_ACL_IPS=""
+		_r_acl_ip() { [ -n "$1" ] && GW_ACL_IPS="${GW_ACL_IPS:+${GW_ACL_IPS},}$1"; }
+		config_list_foreach main lan_acl_ips _r_acl_ip
+
+		GW_NODES_TOML=""
+		GW_SEEN_NAMES=" "
+		_r_gw_node() {
+			local sec="$1" en name server password query n_look n_look_name n_obfs uri safe
+			config_get en "$sec" enabled "1"
+			[ "$en" = "1" ] || return 0
+			config_get name "$sec" name "$sec"
+			config_get server "$sec" server ""
+			config_get password "$sec" password ""
+			config_get query "$sec" query ""
+			config_get n_look "$sec" look ""
+			config_get n_look_name "$sec" look_name ""
+			config_get n_obfs "$sec" obfs "1"
+			[ -n "$server" ] && [ -n "$password" ] || return 0
+			safe="$(printf '%s' "$name" | tr -cd 'A-Za-z0-9_.-')"
+			[ -n "$safe" ] || safe="$sec"
+			case "$GW_SEEN_NAMES" in *" ${safe} "*) return 0 ;; esac
+			GW_SEEN_NAMES="${GW_SEEN_NAMES}${safe} "
+			uri="$(build_node_uri "$safe" "$server" "$password" "$query" "$n_look" "$n_look_name" "$n_obfs")"
+			GW_NODES_TOML="${GW_NODES_TOML}  \"${uri}\",
+"
+		}
+		config_foreach _r_gw_node gw_node
+
+		GW_RULES_TOML=""
+		_r_gw_rule() {
+			local sec="$1" en kind val way
+			config_get en "$sec" enabled "1"
+			[ "$en" = "1" ] || return 0
+			config_get kind "$sec" kind ""
+			config_get val "$sec" value ""
+			config_get way "$sec" way ""
+			[ -n "$kind" ] && [ -n "$val" ] && [ -n "$way" ] || return 0
+			GW_RULES_TOML="${GW_RULES_TOML}  \"${kind},${val},${way}\",
+"
+		}
+		config_foreach _r_gw_rule gw_rule
+
+		GW_LANES_LINES=""
+		_r_gw_lane() {
+			local sec="$1" en lname lnode
+			config_get en "$sec" enabled "1"
+			[ "$en" = "1" ] || return 0
+			config_get lname "$sec" name ""
+			config_get lnode "$sec" node ""
+			[ -n "$lname" ] && [ -n "$lnode" ] || return 0
+			GW_LANES_LINES="${GW_LANES_LINES}${lname} = \"${lnode}\"
+"
+		}
+		config_foreach _r_gw_lane gw_lane
+
+		{
+			printf 'mode        = "adapter"\n'
+			printf 'tun         = "yamabiko0"\n'
+			printf 'tun-addr    = "%s"\n' "$tun_addr"
+			printf 'nodes       = [\n%s]\n' "$GW_NODES_TOML"
+			[ -n "$active" ] && printf 'active      = "%s"\n' "$active"
+			printf 'dns         = %s\n' "$(format_toml_array "$dns")"
+			printf 'transport   = "%s"\n' "$transport"
+			[ -n "$paths" ] && [ "$paths" -gt 0 ] 2>/dev/null && printf 'paths       = %s\n' "$paths"
+			[ -n "$max_rate" ] && printf 'max-rate    = "%s"\n' "$max_rate"
+			[ -n "$conn_window" ] && printf 'conn-window = "%s"\n' "$conn_window"
+			printf 'control     = "unix:%s"\n' "$MESH_SOCK"
+			if [ "$look" = "quic" ]; then
+				printf 'look        = "quic"\n'
+				[ -n "$look_name" ] && printf 'look-name   = "%s"\n' "$look_name"
+				printf '\n[obfs]\nenabled = false\n'
+			else
+				printf '\n[obfs]\nenabled = %s\n' "$([ "$obfs" = "1" ] && echo true || echo false)"
+			fi
+			printf '\n[fec]\nenabled = %s\n' "$([ "$fec" = "1" ] && echo true || echo false)"
+			if [ "$streams_udp" = "1" ]; then
+				printf '\n[streams]\ntcp = true\nudp = true\n'
+			fi
+			if command -v iptables >/dev/null 2>&1; then
+				printf '\n[gateway]\nenabled = true\n'
+				if [ "$lan_acl_gw" = "1" ] && [ "$lan_acl_mode" = "allow" ] && [ -n "$GW_ACL_IPS" ]; then
+					local gw_lans="" item old_ifs="$IFS"
+					IFS=','
+					for item in $GW_ACL_IPS; do
+						item="$(printf '%s' "$item" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+						[ -n "$item" ] || continue
+						case "$item" in */*) ;; *) item="${item}/32" ;; esac
+						[ -n "$gw_lans" ] && gw_lans="${gw_lans}, "
+						gw_lans="${gw_lans}\"${item}\""
+					done
+					IFS="$old_ifs"
+					[ -n "$gw_lans" ] && printf 'lan     = [%s]\n' "$gw_lans"
+				fi
+			fi
+			printf '\n[route]\n'
+			[ -n "$domestic" ] && printf 'domestic = "%s"\n' "$domestic"
+			printf 'ipv6     = "%s"\n' "$ipv6"
+			[ -n "$direct_cidrs" ] && printf 'direct   = %s\n' "$(format_toml_array "$direct_cidrs")"
+			[ -n "$GW_RULES_TOML" ] && printf 'rules    = [\n%s]\n' "$GW_RULES_TOML"
+			if [ -n "$GW_LANES_LINES" ]; then
+				printf '\n[lanes]\n%s' "$GW_LANES_LINES"
+			fi
+			printf '\n[names]\nenabled  = true\n'
+			printf 'auto     = %s\n' "$([ "$auto_probe" = "1" ] && echo true || echo false)"
+			printf 'remember = true\n'
+			[ -n "$domestic_dns" ] && printf 'domestic = %s\n' "$(format_toml_array "$domestic_dns")"
+			if [ "$mesh_en" = "1" ]; then
+				printf '\n[mesh]\n'
+				if [ -d "${BASE_DIR}/mesh" ] && [ -n "$(ls -A "${BASE_DIR}/mesh" 2>/dev/null)" ]; then
+					printf 'dir  = "mesh"\n'
+				fi
+				printf 'find = %s\n' "$([ "$find_opt" = "1" ] && echo true || echo false)"
+			fi
+		} > "$CONFIG_TOML"
+		chmod 600 "$CONFIG_TOML"
+	elif [ "$mesh_en" = "1" ]; then
+		local tun_addr
+		config_get tun_addr mesh tun_addr "10.9.99.2/24"
+		[ -n "$tun_addr" ] || tun_addr="10.9.99.2/24"
+		{
+			printf 'mode     = "adapter"\n'
+			printf 'tun      = "yamabiko0"\n'
+			printf 'tun-addr = "%s"\n' "$tun_addr"
+			printf 'nodes    = []\n'
+			printf 'dns      = []\n'
+			printf 'control  = "unix:%s"\n' "$MESH_SOCK"
+			printf '\n[mesh]\n'
+			if [ -d "${BASE_DIR}/mesh" ] && [ -n "$(ls -A "${BASE_DIR}/mesh" 2>/dev/null)" ]; then
+				printf 'dir  = "mesh"\n'
+			fi
+			printf 'find = %s\n' "$([ "$find_opt" = "1" ] && echo true || echo false)"
+		} > "$CONFIG_TOML"
+		chmod 600 "$CONFIG_TOML"
 	fi
 }
 
@@ -335,261 +501,43 @@ start_instance() {
 	procd_close_instance
 }
 
-start_gateway() {
-	local gen active tun_addr domestic ipv6 dns domestic_dns auto_probe direct_cidrs open_fw
-	local paths transport fec obfs streams_udp look look_name max_rate conn_window
-	local men find_opt
+start_adapter() {
+	local gw_en mesh_en
+	config_get gw_en gateway enabled "0"
+	config_get mesh_en mesh enabled "0"
+	[ "$gw_en" = "1" ] || [ "$mesh_en" = "1" ] || return 1
 
-	config_get gen gateway enabled "0"
-	[ "$gen" = "1" ] || return 1
+	[ -s "$CONFIG_TOML" ] || render
+	[ -s "$CONFIG_TOML" ] || return 1
 
-	config_get active gateway active ""
-	config_get tun_addr gateway tun_addr "10.9.0.2/24"
-	config_get domestic gateway domestic "cn"
-	config_get ipv6 gateway ipv6 "block"
-	config_get dns gateway dns "1.1.1.1,8.8.8.8"
-	config_get domestic_dns gateway domestic_dns "223.5.5.5,119.29.29.29"
-	config_get auto_probe gateway auto_probe "1"
-	config_get direct_cidrs gateway direct ""
-	config_get open_fw gateway open_firewall "1"
-	config_get lan_acl_mode main lan_acl_mode ""
-	[ -n "$lan_acl_mode" ] || config_get lan_acl_mode gateway lan_acl_mode "off"
-	config_get lan_acl_gw main lan_acl_gateway "1"
-	config_get lan_acl_socks main lan_acl_socks ""
-	[ -n "$lan_acl_socks" ] || config_get lan_acl_socks gateway lan_acl_socks "0"
-	GW_ACL_IPS=""
-	_collect_acl_ip() {
-		local v="$1"
-		[ -n "$v" ] || return 0
-		[ -n "$GW_ACL_IPS" ] && GW_ACL_IPS="${GW_ACL_IPS},"
-		GW_ACL_IPS="${GW_ACL_IPS}${v}"
-	}
-	config_list_foreach main lan_acl_ips _collect_acl_ip
-	[ -n "$GW_ACL_IPS" ] || config_list_foreach gateway lan_acl_ips _collect_acl_ip
-	config_get paths gateway paths "4"
-	config_get transport gateway transport "udp"
-	config_get fec gateway fec "1"
-	config_get obfs gateway obfs "1"
-	config_get streams_udp gateway streams_udp "0"
-	config_get look gateway look ""
-	config_get look_name gateway look_name ""
-	config_get max_rate gateway max_rate ""
-	config_get conn_window gateway conn_window ""
-	config_get men mesh enabled "0"
-	config_get find_opt mesh find "1"
-
-	[ -n "$tun_addr" ] || tun_addr="10.9.0.2/24"
-	[ -n "$ipv6" ] || ipv6="block"
-
-	# Collect nodes from gw_node sections, plus optionally enabled SOCKS instances
-	GW_NODES_TOML=""
-	GW_NODE_COUNT=0
-	GW_SEEN_NAMES=" "
-
-	_add_gw_node() {
-		local sec="$1"
-		local en name server password query n_look n_look_name n_obfs uri safe
-		config_get en "$sec" enabled "1"
-		[ "$en" = "1" ] || return 0
-		config_get name "$sec" name "$sec"
-		config_get server "$sec" server ""
-		config_get password "$sec" password ""
-		config_get query "$sec" query ""
-		config_get n_look "$sec" look ""
-		config_get n_look_name "$sec" look_name ""
-		config_get n_obfs "$sec" obfs "1"
-		[ -n "$server" ] && [ -n "$password" ] || return 0
-		safe="$(printf '%s' "$name" | tr -cd 'A-Za-z0-9_.-')"
-		[ -n "$safe" ] || safe="$sec"
-		case "$GW_SEEN_NAMES" in
-			*" ${safe} "*) return 0 ;;
-		esac
-		GW_SEEN_NAMES="${GW_SEEN_NAMES}${safe} "
-		uri="$(build_node_uri "$safe" "$server" "$password" "$query" "$n_look" "$n_look_name" "$n_obfs")"
-		[ -n "$GW_NODES_TOML" ] && GW_NODES_TOML="${GW_NODES_TOML}, "
-		GW_NODES_TOML="${GW_NODES_TOML}\"${uri}\""
-		GW_NODE_COUNT=$((GW_NODE_COUNT + 1))
-	}
-
-	config_foreach _add_gw_node gw_node
-
-	[ "$GW_NODE_COUNT" -gt 0 ] || return 1
-
-	# Collect routing rules
-	GW_RULES_TOML=""
-	_add_gw_rule() {
-		local sec="$1"
-		local en kind val way
-		config_get en "$sec" enabled "1"
-		[ "$en" = "1" ] || return 0
-		config_get kind "$sec" kind ""
-		config_get val "$sec" value ""
-		config_get way "$sec" way ""
-		[ -n "$kind" ] && [ -n "$val" ] && [ -n "$way" ] || return 0
-		[ -n "$GW_RULES_TOML" ] && GW_RULES_TOML="${GW_RULES_TOML}, "
-		GW_RULES_TOML="${GW_RULES_TOML}\"${kind},${val},${way}\""
-	}
-	config_foreach _add_gw_rule gw_rule
-
-	# Collect lanes
-	GW_LANES_LINES=""
-	_add_gw_lane() {
-		local sec="$1"
-		local en lname lnode
-		config_get en "$sec" enabled "1"
-		[ "$en" = "1" ] || return 0
-		config_get lname "$sec" name ""
-		config_get lnode "$sec" node ""
-		[ -n "$lname" ] && [ -n "$lnode" ] || return 0
-		GW_LANES_LINES="${GW_LANES_LINES}${lname} = \"${lnode}\"
-"
-	}
-	config_foreach _add_gw_lane gw_lane
-
-	mkdir -p "$MESH_BASE_DIR"
-	chmod 700 "$MESH_BASE_DIR"
+	chmod 600 "$CONFIG_TOML"
 	rm -f "$MESH_SOCK"
 
-	{
-		printf 'mode        = "adapter"\n'
-		printf 'tun         = "yamabiko0"\n'
-		printf 'tun-addr    = "%s"\n' "$tun_addr"
-		printf 'nodes       = [%s]\n' "$GW_NODES_TOML"
-		[ -n "$active" ] && printf 'active      = "%s"\n' "$active"
-		printf 'dns         = %s\n' "$(format_toml_array "$dns")"
-		printf 'transport   = "%s"\n' "$transport"
-		[ -n "$paths" ] && [ "$paths" -gt 0 ] 2>/dev/null && printf 'paths       = %s\n' "$paths"
-		[ -n "$max_rate" ] && printf 'max-rate    = "%s"\n' "$max_rate"
-		[ -n "$conn_window" ] && printf 'conn-window = "%s"\n' "$conn_window"
-		printf 'control     = "unix:%s"\n' "$MESH_SOCK"
-		if [ "$look" = "quic" ]; then
-			printf 'look        = "quic"\n'
-			[ -n "$look_name" ] && printf 'look-name   = "%s"\n' "$look_name"
-			printf '\n[obfs]\nenabled = false\n'
-		else
-			printf '\n[obfs]\nenabled = %s\n' "$([ "$obfs" = "1" ] && echo true || echo false)"
-		fi
-		printf '\n[fec]\nenabled = %s\n' "$([ "$fec" = "1" ] && echo true || echo false)"
-		if [ "$streams_udp" = "1" ]; then
-			printf '\n[streams]\ntcp = true\nudp = true\n'
-		fi
-		if command -v iptables >/dev/null 2>&1; then
-			printf '\n[gateway]\nenabled = true\n'
-			if [ "$lan_acl_gw" = "1" ] && [ "$lan_acl_mode" = "allow" ] && [ -n "$GW_ACL_IPS" ]; then
-				local gw_lans="" item old_ifs="$IFS"
-				IFS=','
-				for item in $GW_ACL_IPS; do
-					item="$(printf '%s' "$item" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-					[ -n "$item" ] || continue
-					case "$item" in
-						*/*) ;;
-						*) item="${item}/32" ;;
-					esac
-					[ -n "$gw_lans" ] && gw_lans="${gw_lans}, "
-					gw_lans="${gw_lans}\"${item}\""
-				done
-				IFS="$old_ifs"
-				[ -n "$gw_lans" ] && printf 'lan     = [%s]\n' "$gw_lans"
-			fi
-		fi
-		printf '\n[route]\n'
-		[ -n "$domestic" ] && printf 'domestic = "%s"\n' "$domestic"
-		printf 'ipv6     = "%s"\n' "$ipv6"
-		[ -n "$direct_cidrs" ] && printf 'direct   = %s\n' "$(format_toml_array "$direct_cidrs")"
-		[ -n "$GW_RULES_TOML" ] && printf 'rules    = [%s]\n' "$GW_RULES_TOML"
-		if [ -n "$GW_LANES_LINES" ]; then
-			printf '\n[lanes]\n%s' "$GW_LANES_LINES"
-		fi
-		printf '\n[names]\nenabled  = true\n'
-		printf 'auto     = %s\n' "$([ "$auto_probe" = "1" ] && echo true || echo false)"
-		printf 'remember = true\n'
-		[ -n "$domestic_dns" ] && printf 'domestic = %s\n' "$(format_toml_array "$domestic_dns")"
-		if [ "$men" = "1" ]; then
-			printf '\n[mesh]\n'
-			if [ -d "${MESH_BASE_DIR}/mesh" ] && [ -n "$(ls -A "${MESH_BASE_DIR}/mesh" 2>/dev/null)" ]; then
-				printf 'dir  = "mesh"\n'
-			fi
-			printf 'find = %s\n' "$([ "$find_opt" = "1" ] && echo true || echo false)"
-		fi
-	} > "$GW_CFG"
-	chmod 600 "$GW_CFG"
+	local acl_m acl_gw acl_s acl_ips=""
+	config_get acl_m main lan_acl_mode "off"
+	config_get acl_gw main lan_acl_gateway "1"
+	config_get acl_s main lan_acl_socks "0"
+	_a_ip() { [ -n "$1" ] && acl_ips="${acl_ips:+${acl_ips},}$1"; }
+	config_list_foreach main lan_acl_ips _a_ip
 
-	local first_dns
-	first_dns="$(printf '%s' "$dns" | cut -d',' -f1 | tr -d ' ')"
-	[ -n "$first_dns" ] || first_dns="1.1.1.1"
-	[ "$open_fw" = "1" ] && setup_gateway_firewall "yamabiko0" "$first_dns" "$lan_acl_mode" "$GW_ACL_IPS" "$lan_acl_gw" "$ipv6"
-	setup_lan_acl "$lan_acl_mode" "$GW_ACL_IPS" "$lan_acl_socks" "$lan_acl_gw"
-
-	procd_open_instance "gateway"
-	if [ "$VERBOSE" = "1" ]; then
-		procd_set_param command "$YAMABIKO_BIN" -config "$GW_CFG" -v
-	else
-		procd_set_param command "$YAMABIKO_BIN" -config "$GW_CFG"
+	if [ "$gw_en" = "1" ]; then
+		local open_fw dns ipv6 first_dns
+		config_get open_fw gateway open_firewall "1"
+		config_get dns gateway dns "1.1.1.1,8.8.8.8"
+		config_get ipv6 gateway ipv6 "block"
+		first_dns="$(printf '%s' "$dns" | cut -d',' -f1 | tr -d ' ')"
+		[ -n "$first_dns" ] || first_dns="1.1.1.1"
+		[ "$open_fw" = "1" ] && setup_gateway_firewall "yamabiko0" "$first_dns" "$acl_m" "$acl_ips" "$acl_gw" "$ipv6"
+		setup_lan_acl "$acl_m" "$acl_ips" "$acl_s" "$acl_gw"
+	elif [ "$acl_s" = "1" ]; then
+		setup_lan_acl "$acl_m" "$acl_ips" "1" "0"
 	fi
-	procd_set_param env GOMEMLIMIT=96MiB
-	procd_set_param respawn 3600 5 5
-	procd_set_param limits nofile="65535 65535"
-	procd_set_param stdout 1
-	procd_set_param stderr 1
-	procd_close_instance
-	return 0
-}
 
-start_mesh() {
-	local men tun_addr find_opt
-	config_get men mesh enabled "0"
-	[ "$men" = "1" ] || return 0
-
-	config_get tun_addr mesh tun_addr "10.9.99.2/24"
-	config_get find_opt mesh find "1"
-	[ -n "$tun_addr" ] || tun_addr="10.9.99.2/24"
-
-	mkdir -p "$MESH_BASE_DIR"
-	chmod 700 "$MESH_BASE_DIR"
-	rm -f "$MESH_SOCK"
-
-	{
-		printf 'mode     = "adapter"\n'
-		printf 'tun-addr = "%s"\n' "$tun_addr"
-		printf 'nodes    = []\n'
-		printf 'dns      = []\n'
-		printf 'control  = "unix:%s"\n' "$MESH_SOCK"
-		printf '\n[mesh]\n'
-		if [ -d "${MESH_BASE_DIR}/mesh" ] && [ -n "$(ls -A "${MESH_BASE_DIR}/mesh" 2>/dev/null)" ]; then
-			printf 'dir  = "mesh"\n'
-		fi
-		printf 'find = %s\n' "$([ "$find_opt" = "1" ] && echo true || echo false)"
-	} > "$MESH_CFG"
-	chmod 600 "$MESH_CFG"
-
-	procd_open_instance "mesh"
+	procd_open_instance "adapter"
 	if [ "$VERBOSE" = "1" ]; then
-		procd_set_param command "$YAMABIKO_BIN" -config "$MESH_CFG" -v
+		procd_set_param command "$YAMABIKO_BIN" -config "$CONFIG_TOML" -v
 	else
-		procd_set_param command "$YAMABIKO_BIN" -config "$MESH_CFG"
-	fi
-	procd_set_param env GOMEMLIMIT=64MiB
-	procd_set_param respawn 3600 5 5
-	procd_set_param limits nofile="65535 65535"
-	procd_set_param stdout 1
-	procd_set_param stderr 1
-	procd_close_instance
-}
-
-start_custom() {
-	local cen
-	config_get cen main custom_enabled "0"
-	[ "$cen" = "1" ] || return 1
-	[ -s "$CUSTOM_CFG" ] || return 1
-
-	chmod 600 "$CUSTOM_CFG"
-	rm -f "$MESH_SOCK"
-
-	procd_open_instance "custom"
-	if [ "$VERBOSE" = "1" ]; then
-		procd_set_param command "$YAMABIKO_BIN" -config "$CUSTOM_CFG" -v
-	else
-		procd_set_param command "$YAMABIKO_BIN" -config "$CUSTOM_CFG"
+		procd_set_param command "$YAMABIKO_BIN" -config "$CONFIG_TOML"
 	fi
 	procd_set_param env GOMEMLIMIT=96MiB
 	procd_set_param respawn 3600 5 5
@@ -602,9 +550,8 @@ start_custom() {
 
 start_service() {
 	config_load yamabiko
-	local tunnels_en gw_en mesh_en custom_en
+	local tunnels_en gw_en mesh_en
 	config_get tunnels_en main tunnels_enabled "1"
-	config_get custom_en main custom_enabled "0"
 	config_get gw_en gateway enabled "0"
 	config_get mesh_en mesh enabled "0"
 	config_get YAMABIKO_BIN main binary "/usr/bin/yamabiko"
@@ -612,7 +559,7 @@ start_service() {
 
 	cleanup_gateway_firewall
 
-	if [ "$tunnels_en" != "1" ] && [ "$custom_en" != "1" ] && [ "$gw_en" != "1" ] && [ "$mesh_en" != "1" ]; then
+	if [ "$tunnels_en" != "1" ] && [ "$gw_en" != "1" ] && [ "$mesh_en" != "1" ]; then
 		remove_watchdog_cron
 		return 0
 	fi
@@ -625,19 +572,13 @@ start_service() {
 	if [ "$tunnels_en" = "1" ]; then
 		config_foreach start_instance instance
 	fi
-	if ! start_custom; then
-		if ! start_gateway; then
-			start_mesh
-			local acl_m acl_s acl_ips=""
-			config_get acl_m main lan_acl_mode ""
-			[ -n "$acl_m" ] || config_get acl_m gateway lan_acl_mode "off"
-			config_get acl_s main lan_acl_socks ""
-			[ -n "$acl_s" ] || config_get acl_s gateway lan_acl_socks "0"
-			_collect_s_ip() { [ -n "$1" ] && acl_ips="${acl_ips:+${acl_ips},}$1"; }
-			config_list_foreach main lan_acl_ips _collect_s_ip
-			[ -n "$acl_ips" ] || config_list_foreach gateway lan_acl_ips _collect_s_ip
-			[ "$acl_s" = "1" ] && setup_lan_acl "$acl_m" "$acl_ips" "1" "0"
-		fi
+	if ! start_adapter; then
+		local acl_m acl_s acl_ips=""
+		config_get acl_m main lan_acl_mode "off"
+		config_get acl_s main lan_acl_socks "0"
+		_s_ip() { [ -n "$1" ] && acl_ips="${acl_ips:+${acl_ips},}$1"; }
+		config_list_foreach main lan_acl_ips _s_ip
+		[ "$acl_s" = "1" ] && setup_lan_acl "$acl_m" "$acl_ips" "1" "0"
 	fi
 	setup_watchdog_cron
 }
