@@ -550,16 +550,22 @@ start_adapter() {
 
 start_service() {
 	config_load yamabiko
-	local tunnels_en gw_en mesh_en
-	config_get tunnels_en main tunnels_enabled "1"
+	local gw_en mesh_en has_inst=0
 	config_get gw_en gateway enabled "0"
 	config_get mesh_en mesh enabled "0"
 	config_get YAMABIKO_BIN main binary "/usr/bin/yamabiko"
 	config_get VERBOSE main verbose "0"
 
+	_check_any_inst() {
+		local ren
+		config_get ren "$1" enabled "0"
+		[ "$ren" = "1" ] && has_inst=1
+	}
+	config_foreach _check_any_inst instance
+
 	cleanup_gateway_firewall
 
-	if [ "$tunnels_en" != "1" ] && [ "$gw_en" != "1" ] && [ "$mesh_en" != "1" ]; then
+	if [ "$has_inst" != "1" ] && [ "$gw_en" != "1" ] && [ "$mesh_en" != "1" ]; then
 		remove_watchdog_cron
 		return 0
 	fi
@@ -569,9 +575,7 @@ start_service() {
 	mkdir -p "$CONF_DIR"
 	chmod 700 "$CONF_DIR"
 
-	if [ "$tunnels_en" = "1" ]; then
-		config_foreach start_instance instance
-	fi
+	config_foreach start_instance instance
 	if ! start_adapter; then
 		local acl_m acl_s acl_ips=""
 		config_get acl_m main lan_acl_mode "off"

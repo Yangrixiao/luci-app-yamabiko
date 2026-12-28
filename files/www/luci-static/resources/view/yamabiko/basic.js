@@ -97,12 +97,12 @@ function renderDashboard(st, gw, ms, onRestart) {
 	topBadges.push(renderBadge('总内存: ' + formatMem(totalRss), '#1565c0'));
 
 	var subBadges = [];
-	if (!st.tunnels_enabled) {
-		subBadges.push(renderBadge('SOCKS5 实例: 已关闭', '#757575'));
+	if ((st.enabled_count || 0) === 0) {
+		subBadges.push(renderBadge('SOCKS5 实例: 未启用', '#757575'));
 	} else if ((st.running_count || 0) > 0) {
-		subBadges.push(renderBadge('SOCKS5 实例: 运行中 (' + st.running_count + '/' + (st.enabled_count || 0) + ')', '#2e7d32'));
+		subBadges.push(renderBadge('SOCKS5 实例: 运行中 (' + st.running_count + '/' + st.enabled_count + ')', '#2e7d32'));
 	} else {
-		subBadges.push(renderBadge('SOCKS5 实例: 未运行 (0/' + (st.enabled_count || 0) + ')', '#ed6c02'));
+		subBadges.push(renderBadge('SOCKS5 实例: 未运行 (0/' + st.enabled_count + ')', '#ed6c02'));
 	}
 
 	if (!gw.gateway_enabled) {
@@ -202,11 +202,6 @@ return view.extend({
 		s.anonymous = false;
 
 		var o;
-		o = s.option(form.Flag, 'tunnels_enabled', '启用 SOCKS5 隧道实例');
-		o.rmempty = false;
-		o.default = '1';
-		o.description = '在「节点与分流 → SOCKS5 实例」中管理多个本地代理端口，可对接 honk / dae / nikki，不修改系统路由。';
-
 		o = s.option(form.Value, 'binary', '核心二进制路径');
 		o.default = '/usr/bin/yamabiko';
 		o.placeholder = '/usr/bin/yamabiko';

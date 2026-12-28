@@ -191,9 +191,7 @@ collect_mesh_status() {
 
 collect_status() {
 	config_load yamabiko
-	local enabled tunnels_en bin
-	config_get enabled main enabled "0"
-	config_get tunnels_en main tunnels_enabled "1"
+	local bin
 	config_get bin main binary "/usr/bin/yamabiko"
 
 	local bin_ok="false" ver=""
@@ -251,9 +249,7 @@ collect_status() {
 
 	config_foreach inspect_inst instance
 
-	printf '{"enabled":%s,"tunnels_enabled":%s,"binary_ok":%s,"version":"%s","running_count":%d,"enabled_count":%d,"total_rss_kb":%d,"instances":[%s]}\n' \
-		"$([ "$enabled" = "1" ] && echo true || echo false)" \
-		"$([ "$tunnels_en" = "1" ] && echo true || echo false)" \
+	printf '{"binary_ok":%s,"version":"%s","running_count":%d,"enabled_count":%d,"total_rss_kb":%d,"instances":[%s]}\n' \
 		"$bin_ok" \
 		"$(json_escape "$ver")" \
 		"$total_running" \
