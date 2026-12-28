@@ -115,14 +115,27 @@ collect_gateway_status() {
 		esac
 	fi
 
-	printf '{"main_enabled":%s,"gateway_enabled":%s,"binary_ok":%s,"running":%s,"pid":"%s","rss_kb":%d,"detail":%s}\n' \
+	local hosts_json="" hfirst=1
+	if [ -r /tmp/dhcp.leases ]; then
+		while read -r _ts _mac hip hname _id; do
+			[ -n "$hip" ] || continue
+			[ "$hname" = "*" ] && hname=""
+			local sep=""
+			[ "$hfirst" = "0" ] && sep=","
+			hfirst=0
+			hosts_json="${hosts_json}${sep}{\"ip\":\"$(json_escape "$hip")\",\"name\":\"$(json_escape "$hname")\"}"
+		done < /tmp/dhcp.leases
+	fi
+
+	printf '{"main_enabled":%s,"gateway_enabled":%s,"binary_ok":%s,"running":%s,"pid":"%s","rss_kb":%d,"detail":%s,"lan_hosts":[%s]}\n' \
 		"$([ "$main_en" = "1" ] && echo true || echo false)" \
 		"$([ "$gw_en" = "1" ] && echo true || echo false)" \
 		"$bin_ok" \
 		"$running" \
 		"$(json_escape "$pid")" \
 		"$rss_kb" \
-		"$status_json"
+		"$status_json" \
+		"$hosts_json"
 }
 
 collect_mesh_status() {

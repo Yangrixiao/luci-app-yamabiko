@@ -304,6 +304,7 @@ return view.extend({
 		s.addremove = false;
 		s.anonymous = false;
 		s.tab('basic', '基本与默认分流');
+		s.tab('acl', '内网 IP 控制');
 		s.tab('transport', '传输与高级');
 
 		o = s.taboption('basic', form.Flag, 'enabled', '启用单实例 TUN 网关');
@@ -353,6 +354,32 @@ return view.extend({
 		o.default = '1';
 		o.rmempty = false;
 		o.description = '仅在 TUN 网关启动时挂载独立 nftables 表 yamabiko_gw，停止时自动清理。';
+
+		o = s.taboption('acl', form.ListValue, 'lan_acl_mode', '内网 IP 访问控制模式');
+		o.value('off', '不限制（全部内网设备均可经过服务）');
+		o.value('allow', '白名单模式（仅下方列表 IP 走代理，其余直连 WAN）');
+		o.value('deny', '黑名单模式（下方列表 IP 绕过直连 WAN，其余走代理）');
+		o.default = 'off';
+		o.rmempty = false;
+
+		o = s.taboption('acl', form.DynamicList, 'lan_acl_ips', '内网 IP / 网段列表');
+		o.placeholder = '如: 10.0.0.2 或 192.168.1.0/24';
+		o.datatype = 'ip4addr';
+		o.depends('lan_acl_mode', 'allow');
+		o.depends('lan_acl_mode', 'deny');
+		o.description = '支持单个 IPv4（如 10.0.0.2）或 CIDR 网段（如 10.0.0.128/25），也可直接从下拉列表选择当前局域网设备。';
+		var lanHosts = (st && Array.isArray(st.lan_hosts)) ? st.lan_hosts : [];
+		for (var h = 0; h < lanHosts.length; h++) {
+			var label = lanHosts[h].ip + (lanHosts[h].name ? (' (' + lanHosts[h].name + ')') : '');
+			o.value(lanHosts[h].ip, label);
+		}
+
+		o = s.taboption('acl', form.Flag, 'lan_acl_socks', '同步限制局域网 SOCKS5 端口访问');
+		o.default = '0';
+		o.rmempty = false;
+		o.depends('lan_acl_mode', 'allow');
+		o.depends('lan_acl_mode', 'deny');
+		o.description = '若「隧道实例」中有监听非 127.0.0.1（如 0.0.0.0:10808）的端口，同时按此黑白名单放行/拦截（始终放行本机 127.0.0.1）。';
 
 		o = s.taboption('transport', form.Value, 'paths', '并发路径');
 		o.datatype = 'range(1,16)';

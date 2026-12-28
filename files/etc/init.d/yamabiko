@@ -12,6 +12,9 @@ MESH_SOCK="/var/run/yamabiko-mesh.sock"
 CRON_FILE="/etc/crontabs/root"
 CRON_TAG="# luci-app-yamabiko-watchdog"
 NFT_TABLE="yamabiko_gw"
+NFT_ACL_TABLE="yamabiko_acl"
+ACL_RT_TABLE="198"
+ACL_FWMARK="0x198"
 
 resolve_host_ip() {
 	local host="$1"
@@ -44,7 +47,94 @@ remove_watchdog_cron() {
 cleanup_gateway_firewall() {
 	if command -v nft >/dev/null 2>&1; then
 		nft delete table inet "$NFT_TABLE" 2>/dev/null || true
+		nft delete table inet "$NFT_ACL_TABLE" 2>/dev/null || true
 	fi
+	ip rule del pref 95 fwmark "$ACL_FWMARK" lookup "$ACL_RT_TABLE" 2>/dev/null || true
+	ip route flush table "$ACL_RT_TABLE" 2>/dev/null || true
+}
+
+setup_lan_acl() {
+	local mode="$1" ips_csv="$2" apply_socks="$3" gw_active="$4"
+	[ "$mode" = "allow" ] || [ "$mode" = "deny" ] || return 0
+	[ -n "$ips_csv" ] || return 0
+	command -v nft >/dev/null 2>&1 || return 0
+
+	# Build nft set elements (normalize comma-separated IPs/CIDRs)
+	local nft_ips="" item old_ifs="$IFS"
+	IFS=','
+	for item in $ips_csv; do
+		item="$(printf '%s' "$item" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+		[ -n "$item" ] || continue
+		[ -n "$nft_ips" ] && nft_ips="${nft_ips}, "
+		nft_ips="${nft_ips}${item}"
+	done
+	IFS="$old_ifs"
+	[ -n "$nft_ips" ] || return 0
+
+	local preroute_rule=""
+	if [ "$gw_active" = "1" ]; then
+		# Copy non-TUN default WAN routes into bypass table 198
+		ip route flush table "$ACL_RT_TABLE" 2>/dev/null || true
+		ip route show default 2>/dev/null | grep -v "dev yamabiko0" | while read -r r; do
+			[ -n "$r" ] && ip route add $r table "$ACL_RT_TABLE" 2>/dev/null || true
+		done
+		ip route show scope link 2>/dev/null | grep -v "dev yamabiko0" | while read -r r; do
+			[ -n "$r" ] && ip route add $r table "$ACL_RT_TABLE" 2>/dev/null || true
+		done
+		ip rule del pref 95 fwmark "$ACL_FWMARK" lookup "$ACL_RT_TABLE" 2>/dev/null || true
+		ip rule add pref 95 fwmark "$ACL_FWMARK" lookup "$ACL_RT_TABLE" 2>/dev/null || true
+
+		if [ "$mode" = "deny" ]; then
+			preroute_rule="iifname \"br-lan\" ip saddr { ${nft_ips} } ip daddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } meta mark set ${ACL_FWMARK}"
+		else
+			preroute_rule="iifname \"br-lan\" ip saddr != { ${nft_ips} } ip daddr != { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } meta mark set ${ACL_FWMARK}"
+		fi
+	fi
+
+	# Optional SOCKS5 LAN port access control (non-loopback listeners only)
+	local socks_ports="" input_rules=""
+	if [ "$apply_socks" = "1" ]; then
+		_collect_lan_socks() {
+			local sec="$1" ren listen host port
+			config_get ren "$sec" enabled "0"
+			[ "$ren" = "1" ] || return 0
+			config_get listen "$sec" socks_listen ""
+			[ -n "$listen" ] || return 0
+			host="${listen%:*}"
+			port="${listen##*:}"
+			case "$host" in
+				127.*|localhost|"[::1]") return 0 ;;
+			esac
+			[ -n "$port" ] || return 0
+			[ -n "$socks_ports" ] && socks_ports="${socks_ports}, "
+			socks_ports="${socks_ports}${port}"
+		}
+		config_foreach _collect_lan_socks instance
+		if [ -n "$socks_ports" ]; then
+			if [ "$mode" = "allow" ]; then
+				input_rules="iifname != \"lo\" tcp dport { ${socks_ports} } ip saddr != { 127.0.0.0/8, ${nft_ips} } drop
+		iifname != \"lo\" udp dport { ${socks_ports} } ip saddr != { 127.0.0.0/8, ${nft_ips} } drop"
+			else
+				input_rules="iifname != \"lo\" tcp dport { ${socks_ports} } ip saddr { ${nft_ips} } drop
+		iifname != \"lo\" udp dport { ${socks_ports} } ip saddr { ${nft_ips} } drop"
+			fi
+		fi
+	fi
+
+	[ -n "$preroute_rule" ] || [ -n "$input_rules" ] || return 0
+
+	nft -f - <<EOF 2>/dev/null || true
+table inet ${NFT_ACL_TABLE} {
+	chain prerouting {
+		type filter hook prerouting priority mangle - 5; policy accept;
+		${preroute_rule}
+	}
+	chain input {
+		type filter hook input priority filter - 5; policy accept;
+		${input_rules}
+	}
+}
+EOF
 }
 
 setup_gateway_firewall() {
@@ -205,6 +295,16 @@ start_gateway() {
 	config_get auto_probe gateway auto_probe "1"
 	config_get direct_cidrs gateway direct ""
 	config_get open_fw gateway open_firewall "1"
+	config_get lan_acl_mode gateway lan_acl_mode "off"
+	config_get lan_acl_socks gateway lan_acl_socks "0"
+	GW_ACL_IPS=""
+	_collect_acl_ip() {
+		local v="$1"
+		[ -n "$v" ] || return 0
+		[ -n "$GW_ACL_IPS" ] && GW_ACL_IPS="${GW_ACL_IPS},"
+		GW_ACL_IPS="${GW_ACL_IPS}${v}"
+	}
+	config_list_foreach gateway lan_acl_ips _collect_acl_ip
 	config_get paths gateway paths "4"
 	config_get transport gateway transport "udp"
 	config_get fec gateway fec "1"
@@ -313,6 +413,23 @@ start_gateway() {
 			printf '\n[streams]\ntcp = true\nudp = true\n'
 		fi
 		printf '\n[gateway]\nenabled = true\n'
+		if [ "$lan_acl_mode" = "allow" ] && [ -n "$GW_ACL_IPS" ]; then
+			# Normalize single IPs to /32 for yamabiko [gateway] lan
+			local gw_lans="" item old_ifs="$IFS"
+			IFS=','
+			for item in $GW_ACL_IPS; do
+				item="$(printf '%s' "$item" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+				[ -n "$item" ] || continue
+				case "$item" in
+					*/*) ;;
+					*) item="${item}/32" ;;
+				esac
+				[ -n "$gw_lans" ] && gw_lans="${gw_lans}, "
+				gw_lans="${gw_lans}\"${item}\""
+			done
+			IFS="$old_ifs"
+			[ -n "$gw_lans" ] && printf 'lan     = [%s]\n' "$gw_lans"
+		fi
 		printf '\n[route]\n'
 		[ -n "$domestic" ] && printf 'domestic = "%s"\n' "$domestic"
 		printf 'ipv6     = "%s"\n' "$ipv6"
@@ -336,6 +453,7 @@ start_gateway() {
 	chmod 600 "$GW_CFG"
 
 	[ "$open_fw" = "1" ] && setup_gateway_firewall "yamabiko0"
+	setup_lan_acl "$lan_acl_mode" "$GW_ACL_IPS" "$lan_acl_socks" "1"
 
 	procd_open_instance "gateway"
 	if [ "$VERBOSE" = "1" ]; then
@@ -415,6 +533,13 @@ start_service() {
 	config_foreach start_instance instance
 	if ! start_gateway; then
 		start_mesh
+		# Still apply SOCKS5 LAN ACL if enabled without TUN gateway
+		local acl_m acl_s acl_ips=""
+		config_get acl_m gateway lan_acl_mode "off"
+		config_get acl_s gateway lan_acl_socks "0"
+		_collect_s_ip() { [ -n "$1" ] && acl_ips="${acl_ips:+${acl_ips},}$1"; }
+		config_list_foreach gateway lan_acl_ips _collect_s_ip
+		[ "$acl_s" = "1" ] && setup_lan_acl "$acl_m" "$acl_ips" "1" "0"
 	fi
 	setup_watchdog_cron
 }
