@@ -18,12 +18,20 @@
 			"path": "yamabiko/basic"
 		}
 	},
-	"admin/services/yamabiko/nodes": {
-		"title": "节点与分流",
+	"admin/services/yamabiko/tun": {
+		"title": "TUN 网关",
 		"order": 20,
 		"action": {
 			"type": "view",
-			"path": "yamabiko/nodes"
+			"path": "yamabiko/tun"
+		}
+	},
+	"admin/services/yamabiko/socks": {
+		"title": "SOCKS5 实例",
+		"order": 25,
+		"action": {
+			"type": "view",
+			"path": "yamabiko/socks"
 		}
 	},
 	"admin/services/yamabiko/acl": {
