@@ -274,6 +274,7 @@ return view.extend({
 		s.addremove = false;
 		s.anonymous = false;
 		s.tab('basic', '基本与默认分流');
+		s.tab('failover', '自动切换');
 		s.tab('transport', '传输与高级');
 
 		o = s.taboption('basic', form.Flag, 'enabled', '启用单实例 TUN 网关'); o.rmempty = false; o.default = '0';
@@ -288,6 +289,37 @@ return view.extend({
 		o = s.taboption('basic', form.Value, 'dns', '境外 DNS'); o.default = '1.1.1.1,8.8.8.8'; o.rmempty = true;
 		o = s.taboption('basic', form.Value, 'domestic_dns', '国内直连 DNS'); o.default = '223.5.5.5,119.29.29.29'; o.rmempty = true;
 		o = s.taboption('basic', form.Value, 'direct', '额外直连网段'); o.placeholder = '如: 100.64.0.0/10'; o.rmempty = true;
+
+		o = s.taboption('failover', form.Flag, 'auto_switch', '启用自动故障切换与择优');
+		o.default = '0';
+		o.rmempty = false;
+		o.description = '每分钟巡检主出口与各分流通道；遇到节点掉线、高丢包或高延迟时自动无缝热切换至健康候选节点。';
+
+		o = s.taboption('failover', form.MultiValue, 'auto_switch_nodes', '主出口候选节点（多选）');
+		o.depends('auto_switch', '1');
+		o.rmempty = true;
+		o.description = '勾选参与主出口自动故障切换的候选节点；留空则默认使用「节点列表」中全部已启用节点。';
+		for (var mIdx = 0; mIdx < nodeNames.length; mIdx++) o.value(nodeNames[mIdx], nodeNames[mIdx]);
+
+		o = s.taboption('failover', form.Value, 'auto_switch_loss', '丢包触发阈值 (%)');
+		o.depends('auto_switch', '1');
+		o.datatype = 'range(1,100)';
+		o.default = '15';
+		o.placeholder = '15';
+		o.rmempty = false;
+
+		o = s.taboption('failover', form.Value, 'auto_switch_rtt', '延迟触发阈值 (ms)');
+		o.depends('auto_switch', '1');
+		o.datatype = 'range(50,5000)';
+		o.default = '300';
+		o.placeholder = '300';
+		o.rmempty = false;
+
+		o = s.taboption('failover', form.Flag, 'auto_failback', '主节点恢复后自动切回');
+		o.depends('auto_switch', '1');
+		o.default = '1';
+		o.rmempty = false;
+		o.description = '当前运行在备用节点时，若默认主出口或分流通道主节点恢复健康，自动无缝切回主节点。';
 
 		o = s.taboption('transport', form.Value, 'paths', '并发路径'); o.datatype = 'range(1,16)'; o.default = '4'; o.rmempty = false;
 		o = s.taboption('transport', form.ListValue, 'transport', '传输模式');
@@ -317,12 +349,15 @@ return view.extend({
 		o = s.option(form.Value, 'query', '链接附加参数'); o.placeholder = '如: look=quic 或 also=...'; o.rmempty = true;
 
 		s = m.section(form.GridSection, 'gw_lane', '分流通道',
-			'将通道名绑定到指定出口节点（如 ai → aks、emby → aks），在「分流规则」动作列填写通道名即可多出口并行分流。');
+			'将通道名绑定到指定主出口节点，并可多选备用节点（主节点故障/高丢包/高延迟时自动热切换）。');
 		s.addremove = true; s.anonymous = true; s.nodescriptions = true;
 		o = s.option(form.Flag, 'enabled', '启用'); o.default = '1'; o.editable = true; o.rmempty = false;
 		o = s.option(form.Value, 'name', '通道名'); o.placeholder = '如: ai / emby'; o.rmempty = false;
-		o = s.option(form.Value, 'node', '绑定节点'); o.placeholder = '填写节点名称'; o.rmempty = false;
+		o = s.option(form.Value, 'node', '主绑定节点'); o.placeholder = '填写节点名称'; o.rmempty = false;
 		for (var k = 0; k < nodeNames.length; k++) o.value(nodeNames[k], nodeNames[k]);
+		o = s.option(form.MultiValue, 'fallback_nodes', '备用节点（多选）');
+		o.rmempty = true;
+		for (var k2 = 0; k2 < nodeNames.length; k2++) o.value(nodeNames[k2], nodeNames[k2]);
 
 		s = m.section(form.GridSection, 'gw_rule', '分流规则',
 			'在默认分流模式之上生效，优先级：domain > 最长 suffix > keyword；支持外部规则集 URL。');
