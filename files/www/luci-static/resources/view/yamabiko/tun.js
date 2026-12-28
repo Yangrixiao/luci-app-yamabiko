@@ -295,102 +295,70 @@ return view.extend({
 		o.rmempty = false;
 		o.description = '每分钟巡检主出口与各分流通道；遇到节点掉线、高丢包或高延迟时自动无缝热切换至健康候选节点。';
 
-		o = s.taboption('failover', form.Value, 'auto_switch_nodes', '主出口候选节点（按点击顺序排序）');
+		o = s.taboption('failover', form.MultiValue, 'auto_switch_nodes', '主出口候选节点（多选）');
 		o.depends('auto_switch', '1');
 		o.rmempty = true;
-		o.description = '按点击先后顺序决定故障切换优先级（再次点击取消）；留空则默认按「节点列表」顺序使用全部已启用节点。';
+		o.display_size = 10;
+		o.description = '按点击先后顺序决定故障切换优先级；留空则默认使用「节点列表」中全部已启用节点。';
+		for (var mIdx = 0; mIdx < nodeNames.length; mIdx++) o.value(nodeNames[mIdx], nodeNames[mIdx]);
 		o.cfgvalue = function(section_id) {
 			var v = uci.get('yamabiko', section_id, 'auto_switch_nodes');
-			if (Array.isArray(v)) return v.join(' ');
-			return (v || '').trim();
+			if (Array.isArray(v)) return v;
+			return (v || '').trim() ? (v || '').trim().split(/[\s,]+/) : [];
 		};
 		o.renderWidget = function(section_id, option_index, cfgvalue) {
-			var cbid = this.cbid(section_id);
-			var initRaw = Array.isArray(cfgvalue) ? cfgvalue.join(' ') : (cfgvalue || '');
-			var selected = [];
-			var initParts = initRaw.split(/[\s,]+/);
-			for (var p = 0; p < initParts.length; p++) {
-				var tok = initParts[p].trim();
-				if (tok && nodeNames.indexOf(tok) !== -1 && selected.indexOf(tok) === -1) {
-					selected.push(tok);
-				}
+			var saved = L.toArray(cfgvalue != null ? cfgvalue : this.default).filter(function(x) {
+				return nodeNames.indexOf(x) !== -1;
+			});
+			var ordered = saved.slice();
+			var initSort = saved.slice();
+			for (var i = 0; i < nodeNames.length; i++) {
+				if (initSort.indexOf(nodeNames[i]) === -1) initSort.push(nodeNames[i]);
 			}
 
-			var hiddenInput = E('input', {
-				'type': 'hidden',
-				'id': 'widget.' + cbid,
-				'name': cbid,
-				'value': selected.join(' ')
-			});
-			var orderBar = E('div', {
-				'style': 'margin-bottom:8px;font-size:12px;line-height:1.8;min-height:22px;'
-			});
-			var btnBox = E('div', {
-				'style': 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;'
+			var choices = this.transformChoices();
+			var widget = new ui.Dropdown(saved, choices, {
+				id: this.cbid(section_id),
+				sort: initSort,
+				multiple: true,
+				optional: true,
+				select_placeholder: this.placeholder,
+				display_items: this.display_size || 10,
+				dropdown_items: -1,
+				validate: this.getValidator(section_id),
+				disabled: (this.readonly != null) ? this.readonly : this.map.readonly
 			});
 
-			function syncUI() {
-				hiddenInput.value = selected.join(' ');
-				while (orderBar.firstChild) orderBar.removeChild(orderBar.firstChild);
-				if (selected.length === 0) {
-					orderBar.appendChild(E('span', { 'style': 'opacity:0.7;' }, '当前未指定（将按「节点列表」顺序使用全部已启用节点）'));
-				} else {
-					orderBar.appendChild(E('span', { 'style': 'opacity:0.8;margin-right:6px;' }, '切换优先级：'));
-					for (var i = 0; i < selected.length; i++) {
-						if (i > 0) orderBar.appendChild(E('span', { 'style': 'margin:0 4px;opacity:0.6;' }, '→'));
-						orderBar.appendChild(E('span', {
-							'style': 'display:inline-block;padding:1px 7px;border-radius:10px;font-size:12px;font-weight:600;background:#1565c0;color:#fff;'
-						}, (i + 1) + '. ' + selected[i]));
-					}
-					orderBar.appendChild(E('button', {
-						'type': 'button',
-						'class': 'btn cbi-button',
-						'style': 'margin-left:10px;padding:1px 8px;font-size:11px;',
-						'click': function(ev) {
-							ev.preventDefault();
-							selected = [];
-							syncUI();
-						}
-					}, '清空'));
+			var el = widget.render();
+			el.addEventListener('cbi-dropdown-change', function() {
+				var ul = el.querySelector('ul');
+				if (!ul) return;
+				var selLis = ul.querySelectorAll('li[data-value][selected]');
+				var curSet = {};
+				for (var j = 0; j < selLis.length; j++) {
+					curSet[selLis[j].getAttribute('data-value')] = true;
+				}
+				ordered = ordered.filter(function(v) { return !!curSet[v]; });
+				for (var k = 0; k < selLis.length; k++) {
+					var val = selLis[k].getAttribute('data-value');
+					if (ordered.indexOf(val) === -1) ordered.push(val);
 				}
 
-				while (btnBox.firstChild) btnBox.removeChild(btnBox.firstChild);
-				if (nodeNames.length === 0) {
-					btnBox.appendChild(E('span', { 'style': 'opacity:0.7;font-size:12px;' }, '请先在下方「节点列表」添加并启用节点'));
-					return;
+				var byVal = {};
+				var allLis = ul.querySelectorAll('li[data-value]');
+				for (var a = 0; a < allLis.length; a++) {
+					byVal[allLis[a].getAttribute('data-value')] = allLis[a];
 				}
-				for (var j = 0; j < nodeNames.length; j++) {
-					(function(name) {
-						var rank = selected.indexOf(name);
-						var active = rank !== -1;
-						var btn = E('button', {
-							'type': 'button',
-							'class': 'btn cbi-button' + (active ? ' cbi-button-positive' : ''),
-							'style': 'padding:4px 10px;font-size:12px;border-radius:6px;' + (active ? 'font-weight:600;' : 'opacity:0.85;'),
-							'click': function(ev) {
-								ev.preventDefault();
-								var idx = selected.indexOf(name);
-								if (idx === -1) selected.push(name);
-								else selected.splice(idx, 1);
-								syncUI();
-							}
-						}, active ? [
-							E('span', {
-								'style': 'display:inline-block;min-width:16px;text-align:center;margin-right:5px;padding:0 4px;border-radius:8px;background:rgba(0,0,0,0.25);font-size:11px;'
-							}, String(rank + 1)),
-							name
-						] : name);
-						btnBox.appendChild(btn);
-					})(nodeNames[j]);
+				var finalOrder = ordered.slice();
+				for (var b = 0; b < nodeNames.length; b++) {
+					if (finalOrder.indexOf(nodeNames[b]) === -1) finalOrder.push(nodeNames[b]);
 				}
-			}
-
-			syncUI();
-			return E('div', { 'id': cbid, 'data-name': cbid }, [ hiddenInput, orderBar, btnBox ]);
-		};
-		o.formvalue = function(section_id) {
-			var el = document.getElementById('widget.' + this.cbid(section_id));
-			return el ? (el.value || '').trim() : '';
+				for (var c = 0; c < finalOrder.length; c++) {
+					var li = byVal[finalOrder[c]];
+					if (li) ul.appendChild(li);
+				}
+			});
+			return el;
 		};
 
 		o = s.taboption('failover', form.Value, 'auto_switch_loss', '丢包触发阈值 (%)');
