@@ -8,7 +8,6 @@
 var callStatus = rpc.declare({ object: 'luci.yamabiko', method: 'status' });
 var callGatewayStatus = rpc.declare({ object: 'luci.yamabiko', method: 'gateway_status' });
 var callMeshStatus = rpc.declare({ object: 'luci.yamabiko', method: 'mesh_status' });
-var callGatewaySwitch = rpc.declare({ object: 'luci.yamabiko', method: 'gateway_switch', params: [ 'exit', 'lane' ] });
 var callRestart = rpc.declare({ object: 'luci.yamabiko', method: 'restart' });
 var callRestartRender = rpc.declare({ object: 'luci.yamabiko', method: 'restart_render' });
 var callCheckUpdate = rpc.declare({ object: 'luci.yamabiko', method: 'check_update' });
@@ -124,42 +123,17 @@ function renderDashboard(st, gw, ms, onRestart) {
 		topBadges.push(renderBadge('Mesh 组网: 未运行', '#d32f2f'));
 	}
 
-	var rightBtns = [];
-	if (gw && gw.running && gw.detail && Array.isArray(gw.detail.exits) && gw.detail.exits.length > 0) {
-		var swSel = E('select', { 'class': 'cbi-input-select', 'style': 'margin-right:6px;' },
-			gw.detail.exits.map(function(n) {
-				var opt = E('option', { 'value': n }, n);
-				if (gw.detail.active === n) opt.selected = true;
-				return opt;
-			})
-		);
-		rightBtns.push(swSel);
-		rightBtns.push(E('button', {
-			'class': 'btn cbi-button cbi-button-positive',
+	var rightBtns = [
+		E('button', {
+			'class': 'btn cbi-button',
 			'style': 'margin-right:8px;',
-			'click': ui.createHandlerFn(this, function() {
-				var target = swSel.value;
-				return callGatewaySwitch(target, '').then(function(res) {
-					if (res && res.ok) {
-						ui.addNotification(null, E('p', '已无缝热切换主出口至 ' + target), 'info');
-						setTimeout(function() { window.location.reload(); }, 800);
-					} else {
-						ui.addNotification(null, E('p', '热切换失败: ' + ((res && res.error) || '未知错误')), 'error');
-					}
-				});
-			})
-		}, '热切换出口'));
-	}
-
-	rightBtns.push(E('button', {
-		'class': 'btn cbi-button',
-		'style': 'margin-right:8px;',
-		'click': ui.createHandlerFn(this, handleCheckCoreUpdate)
-	}, '检查核心更新'));
-	rightBtns.push(E('button', {
-		'class': 'btn cbi-button cbi-button-action',
-		'click': ui.createHandlerFn(this, onRestart)
-	}, '重启服务'));
+			'click': ui.createHandlerFn(this, handleCheckCoreUpdate)
+		}, '检查核心更新'),
+		E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': ui.createHandlerFn(this, onRestart)
+		}, '重启服务')
+	];
 
 	return E('div', {
 		'class': 'cbi-section',
