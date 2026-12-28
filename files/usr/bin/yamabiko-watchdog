@@ -219,33 +219,25 @@ is_node_recovered() {
 	[ "${loss:-0}" -le "$ok_loss" ] && [ "${rtt:-0}" -le "$ok_rtt" ]
 }
 
-# Pick best healthy candidate from space-separated list excluding $1
+# Pick first healthy candidate in configured priority order, excluding $1
 pick_best_candidate() {
 	local exclude="$1"
 	shift
-	local best="" best_score=-1 cand metrics dead rtt loss score
+	local cand metrics dead rtt loss
 	for cand in "$@"; do
 		[ -n "$cand" ] || continue
 		[ "$cand" = "$exclude" ] && continue
 		if metrics="$(get_server_metrics "$cand")"; then
 			set -- $metrics
-			dead="$1"; rtt="$2"; loss="$3"; score="$4"
+			dead="$1"; rtt="$2"; loss="$3"
 			if is_node_unhealthy "$dead" "$rtt" "$loss"; then
 				continue
 			fi
-			if [ "$score" -gt "$best_score" ]; then
-				best="$cand"
-				best_score="$score"
-			fi
-		else
-			# Standby node (not currently probed); treat as neutral score 60
-			if [ "$best_score" -lt 60 ]; then
-				best="$cand"
-				best_score=60
-			fi
 		fi
+		printf '%s' "$cand"
+		return 0
 	done
-	[ -n "$best" ] && printf '%s' "$best"
+	return 1
 }
 
 cooldown_passed() {
@@ -341,6 +333,10 @@ check_gateway_failover() {
 	config_list_foreach gateway auto_switch_nodes _add_cand
 	[ -z "$cand_list" ] && cand_list="$(printf '%s' "$cand_opt" | tr ',' ' ')"
 	[ -z "$cand_list" ] && cand_list="$exits_all"
+	if [ -z "$primary" ] && [ -n "$cand_list" ]; then
+		set -- $cand_list
+		primary="$1"
+	fi
 
 	if [ -n "$cur_active" ] && [ -n "$cand_list" ]; then
 		local sm dead=0 rtt=0 loss=0
