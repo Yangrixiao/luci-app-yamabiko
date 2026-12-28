@@ -19,7 +19,8 @@ ssh -o StrictHostKeyChecking=accept-new "$TARGET" '
             /usr/libexec/yamabiko-update \
             /usr/libexec/rpcd/luci.yamabiko
   chmod 600 /etc/config/yamabiko
-  chmod 644 /usr/share/luci/menu.d/luci-app-yamabiko.json \
+  chmod 644 /lib/upgrade/keep.d/luci-app-yamabiko \
+            /usr/share/luci/menu.d/luci-app-yamabiko.json \
             /usr/share/rpcd/acl.d/luci-app-yamabiko.json \
             /www/luci-static/resources/view/yamabiko/*.js
   /etc/init.d/yamabiko enable

@@ -17,6 +17,16 @@
 - **运行日志**：实时查看 `yamabiko` / `yamabiko-watchdog` 日志，支持关键字过滤与每 5 秒自动刷新。
 - **稳定性保护**：每个进程自动注入 `GOMEMLIMIT` 内存软上限，并附带每 5 分钟巡检的 `yamabiko-watchdog`（自动检测 DDNS 公网 IP 变更及异常 FD/内存泄漏并自愈重启）。
 
+## 依赖说明
+
+- **必选依赖**（已在 `Makefile`、`.ipk` 和 `.apk` 中声明）：
+  - `luci-base`：LuCI 前端框架
+  - `curl`、`ca-bundle`：在线检查/更新核心与 Mesh 本地控制接口通信
+  - `kmod-tun`、`ip-full`、`nftables-json`：TUN 网关虚拟网卡、策略路由、纯 `nftables` 防火墙转发/NAT/MSS 钳制与内网黑白名单
+- **可选依赖**：
+  - `iptables-nft` + `kmod-ipt-conntrack` + `kmod-ipt-nat`：仅在希望由 `yamabiko` 原生 `[gateway]` 管理防火墙时需要；未安装或模块不全时，插件会自动回落使用纯 `nftables` 接管，不影响 TUN 网关运行。
+- **固件升级保留**：插件自带 `/lib/upgrade/keep.d/luci-app-yamabiko`，刷机保留配置时会自动保留 `/etc/yamabiko`（含 `config.toml` 与 Mesh 密钥）。
+
 ## 安装方式
 
 ### 方式一：安装 `.ipk` / `.apk` 软件包（推荐）
@@ -31,7 +41,15 @@ opkg install luci-app-yamabiko_*.ipk
 apk add --allow-untrusted ./luci-app-yamabiko-*.apk
 ```
 
-### 方式二：通过脚本一键部署
+### 方式二：OpenWrt / ImmortalWrt 源码编译集成
+
+```sh
+git clone https://github.com/Yangrixiao/luci-app-yamabiko.git package/luci-app-yamabiko
+make menuconfig   # LuCI -> Applications -> luci-app-yamabiko
+make package/luci-app-yamabiko/compile V=s
+```
+
+### 方式三：通过脚本一键部署
 
 ```bash
 git clone https://github.com/Yangrixiao/luci-app-yamabiko.git

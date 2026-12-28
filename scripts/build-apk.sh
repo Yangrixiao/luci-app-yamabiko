@@ -25,6 +25,7 @@ chmod 755 \
   "$STAGE/data/usr/libexec/rpcd/luci.yamabiko"
 chmod 600 "$STAGE/data/etc/config/yamabiko"
 chmod 644 \
+  "$STAGE/data/lib/upgrade/keep.d/luci-app-yamabiko" \
   "$STAGE/data/usr/share/luci/menu.d/luci-app-yamabiko.json" \
   "$STAGE/data/usr/share/rpcd/acl.d/luci-app-yamabiko.json" \
   "$STAGE/data/www/luci-static/resources/view/yamabiko/"*.js
@@ -50,7 +51,7 @@ OUT_FILE="${OUT_ABS}/luci-app-yamabiko-${VERSION}-r1.apk"
 	--info "license:MIT" \
 	--info "maintainer:Yangrixiao" \
 	--info "url:https://github.com/Yangrixiao/luci-app-yamabiko" \
-	--info "depends:libc luci-base curl ca-bundle" \
+	--info "depends:libc luci-base curl ca-bundle kmod-tun ip-full nftables-json" \
 	--files "$STAGE/data" \
 	--script "post-install:$STAGE/post-install" \
 	--output "$OUT_FILE"

@@ -60,6 +60,7 @@ chmod 755 \
   "$STAGE/data/usr/libexec/rpcd/luci.yamabiko"
 chmod 600 "$STAGE/data/etc/config/yamabiko"
 chmod 644 \
+  "$STAGE/data/lib/upgrade/keep.d/luci-app-yamabiko" \
   "$STAGE/data/usr/share/luci/menu.d/luci-app-yamabiko.json" \
   "$STAGE/data/usr/share/rpcd/acl.d/luci-app-yamabiko.json" \
   "$STAGE/data/www/luci-static/resources/view/yamabiko/"*.js
@@ -82,7 +83,7 @@ exit 0'
 
 pack_ipk \
   "luci-app-yamabiko" "$VERSION" "all" \
-  "libc, luci-base, curl, ca-bundle" "luci" \
+  "libc, luci-base, curl, ca-bundle, kmod-tun, ip-full, nftables-json" "luci" \
   "LuCI management UI for yamabiko (tsubasa): multi-instance SOCKS5, optional TUN gateway with split routing, Mesh networking, core updater and live logs" \
   "$STAGE/data" "/etc/config/yamabiko" "$POSTINST" "$PRERM"
 
