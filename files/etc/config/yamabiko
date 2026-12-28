@@ -1,5 +1,6 @@
 config global 'main'
 	option binary '/usr/bin/yamabiko'
+	option config_file '/etc/yamabiko/config.toml'
 	option verbose '0'
 	option lan_acl_mode 'off'
 	option lan_acl_gateway '1'

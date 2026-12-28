@@ -245,175 +245,246 @@ build_node_uri() {
 
 render() {
 	config_load yamabiko
-	local gw_en mesh_en find_opt
+	local cfg_path base_dir gw_en mesh_en find_opt
+	config_get cfg_path main config_file "/etc/yamabiko/config.toml"
+	[ -n "$cfg_path" ] || cfg_path="/etc/yamabiko/config.toml"
+	base_dir="$(dirname "$cfg_path")"
 	config_get gw_en gateway enabled "0"
 	config_get mesh_en mesh enabled "0"
 	config_get find_opt mesh find "1"
 
-	mkdir -p "$BASE_DIR"
-	chmod 700 "$BASE_DIR"
+	mkdir -p "$base_dir"
+	chmod 700 "$base_dir" 2>/dev/null || true
 
-	if [ "$gw_en" = "1" ]; then
-		local active tun_addr domestic ipv6 dns domestic_dns auto_probe direct_cidrs
-		local paths transport fec obfs streams_udp look look_name max_rate conn_window
-		local lan_acl_mode lan_acl_gw
-		config_get active gateway active ""
-		config_get tun_addr gateway tun_addr "10.9.99.2/24"
-		config_get domestic gateway domestic "cn"
-		config_get ipv6 gateway ipv6 "block"
-		config_get dns gateway dns "1.1.1.1,8.8.8.8"
-		config_get domestic_dns gateway domestic_dns "223.5.5.5,119.29.29.29"
-		config_get auto_probe gateway auto_probe "1"
-		config_get direct_cidrs gateway direct ""
-		config_get paths gateway paths "4"
-		config_get transport gateway transport "udp"
-		config_get fec gateway fec "1"
-		config_get obfs gateway obfs "1"
-		config_get streams_udp gateway streams_udp "0"
-		config_get look gateway look ""
-		config_get look_name gateway look_name ""
-		config_get max_rate gateway max_rate ""
-		config_get conn_window gateway conn_window ""
-		config_get lan_acl_mode main lan_acl_mode "off"
-		config_get lan_acl_gw main lan_acl_gateway "1"
+	local active tun_addr mesh_tun domestic ipv6 dns domestic_dns auto_probe direct_cidrs
+	local paths transport fec obfs streams_udp look look_name max_rate conn_window
+	local lan_acl_mode lan_acl_gw
+	config_get active gateway active ""
+	config_get tun_addr gateway tun_addr "10.9.99.2/24"
+	config_get mesh_tun mesh tun_addr "10.9.99.2/24"
+	config_get domestic gateway domestic "cn"
+	config_get ipv6 gateway ipv6 "block"
+	config_get dns gateway dns "1.1.1.1,8.8.8.8"
+	config_get domestic_dns gateway domestic_dns "223.5.5.5,119.29.29.29"
+	config_get auto_probe gateway auto_probe "1"
+	config_get direct_cidrs gateway direct ""
+	config_get paths gateway paths "4"
+	config_get transport gateway transport "udp"
+	config_get fec gateway fec "1"
+	config_get obfs gateway obfs "1"
+	config_get streams_udp gateway streams_udp "0"
+	config_get look gateway look ""
+	config_get look_name gateway look_name ""
+	config_get max_rate gateway max_rate ""
+	config_get conn_window gateway conn_window ""
+	config_get lan_acl_mode main lan_acl_mode "off"
+	config_get lan_acl_gw main lan_acl_gateway "1"
 
-		[ -n "$tun_addr" ] || tun_addr="10.9.99.2/24"
-		[ -n "$ipv6" ] || ipv6="block"
+	[ "$gw_en" != "1" ] && [ -n "$mesh_tun" ] && tun_addr="$mesh_tun"
+	[ -n "$tun_addr" ] || tun_addr="10.9.99.2/24"
+	[ -n "$ipv6" ] || ipv6="block"
+	[ -n "$dns" ] || dns="1.1.1.1,8.8.8.8"
+	[ -n "$domestic_dns" ] || domestic_dns="223.5.5.5,119.29.29.29"
 
-		GW_ACL_IPS=""
-		_r_acl_ip() { [ -n "$1" ] && GW_ACL_IPS="${GW_ACL_IPS:+${GW_ACL_IPS},}$1"; }
-		config_list_foreach main lan_acl_ips _r_acl_ip
+	GW_ACL_IPS=""
+	_r_acl_ip() { [ -n "$1" ] && GW_ACL_IPS="${GW_ACL_IPS:+${GW_ACL_IPS},}$1"; }
+	config_list_foreach main lan_acl_ips _r_acl_ip
 
-		GW_NODES_TOML=""
-		GW_SEEN_NAMES=" "
-		_r_gw_node() {
-			local sec="$1" en name server password query n_look n_look_name n_obfs uri safe
-			config_get en "$sec" enabled "1"
-			[ "$en" = "1" ] || return 0
-			config_get name "$sec" name "$sec"
-			config_get server "$sec" server ""
-			config_get password "$sec" password ""
-			config_get query "$sec" query ""
-			config_get n_look "$sec" look ""
-			config_get n_look_name "$sec" look_name ""
-			config_get n_obfs "$sec" obfs "1"
-			[ -n "$server" ] && [ -n "$password" ] || return 0
-			safe="$(printf '%s' "$name" | tr -cd 'A-Za-z0-9_.-')"
-			[ -n "$safe" ] || safe="$sec"
-			case "$GW_SEEN_NAMES" in *" ${safe} "*) return 0 ;; esac
-			GW_SEEN_NAMES="${GW_SEEN_NAMES}${safe} "
-			uri="$(build_node_uri "$safe" "$server" "$password" "$query" "$n_look" "$n_look_name" "$n_obfs")"
-			GW_NODES_TOML="${GW_NODES_TOML}  \"${uri}\",
+	local pfx=""
+	[ "$gw_en" = "1" ] || pfx="# "
+
+	GW_NODES_TOML=""
+	GW_SEEN_NAMES=" "
+	_r_gw_node() {
+		local sec="$1" en name server password query n_look n_look_name n_obfs uri safe
+		config_get en "$sec" enabled "1"
+		[ "$en" = "1" ] || return 0
+		config_get name "$sec" name "$sec"
+		config_get server "$sec" server ""
+		config_get password "$sec" password ""
+		config_get query "$sec" query ""
+		config_get n_look "$sec" look ""
+		config_get n_look_name "$sec" look_name ""
+		config_get n_obfs "$sec" obfs "1"
+		[ -n "$server" ] && [ -n "$password" ] || return 0
+		safe="$(printf '%s' "$name" | tr -cd 'A-Za-z0-9_.-')"
+		[ -n "$safe" ] || safe="$sec"
+		case "$GW_SEEN_NAMES" in *" ${safe} "*) return 0 ;; esac
+		GW_SEEN_NAMES="${GW_SEEN_NAMES}${safe} "
+		uri="$(build_node_uri "$safe" "$server" "$password" "$query" "$n_look" "$n_look_name" "$n_obfs")"
+		GW_NODES_TOML="${GW_NODES_TOML}${pfx}  \"${uri}\",
 "
-		}
-		config_foreach _r_gw_node gw_node
+	}
+	config_foreach _r_gw_node gw_node
 
-		GW_RULES_TOML=""
-		_r_gw_rule() {
-			local sec="$1" en kind val way
-			config_get en "$sec" enabled "1"
-			[ "$en" = "1" ] || return 0
-			config_get kind "$sec" kind ""
-			config_get val "$sec" value ""
-			config_get way "$sec" way ""
-			[ -n "$kind" ] && [ -n "$val" ] && [ -n "$way" ] || return 0
-			GW_RULES_TOML="${GW_RULES_TOML}  \"${kind},${val},${way}\",
+	GW_RULES_TOML=""
+	_r_gw_rule() {
+		local sec="$1" en kind val way
+		config_get en "$sec" enabled "1"
+		[ "$en" = "1" ] || return 0
+		config_get kind "$sec" kind ""
+		config_get val "$sec" value ""
+		config_get way "$sec" way ""
+		[ -n "$kind" ] && [ -n "$val" ] && [ -n "$way" ] || return 0
+		GW_RULES_TOML="${GW_RULES_TOML}${pfx}  \"${kind},${val},${way}\",
 "
-		}
-		config_foreach _r_gw_rule gw_rule
+	}
+	config_foreach _r_gw_rule gw_rule
 
-		GW_LANES_LINES=""
-		_r_gw_lane() {
-			local sec="$1" en lname lnode
-			config_get en "$sec" enabled "1"
-			[ "$en" = "1" ] || return 0
-			config_get lname "$sec" name ""
-			config_get lnode "$sec" node ""
-			[ -n "$lname" ] && [ -n "$lnode" ] || return 0
-			GW_LANES_LINES="${GW_LANES_LINES}${lname} = \"${lnode}\"
+	GW_LANES_LINES=""
+	_r_gw_lane() {
+		local sec="$1" en lname lnode
+		config_get en "$sec" enabled "1"
+		[ "$en" = "1" ] || return 0
+		config_get lname "$sec" name ""
+		config_get lnode "$sec" node ""
+		[ -n "$lname" ] && [ -n "$lnode" ] || return 0
+		GW_LANES_LINES="${GW_LANES_LINES}${pfx}${lname} = \"${lnode}\"
 "
-		}
-		config_foreach _r_gw_lane gw_lane
+	}
+	config_foreach _r_gw_lane gw_lane
 
-		{
-			printf 'mode        = "adapter"\n'
-			printf 'tun         = "yamabiko0"\n'
-			printf 'tun-addr    = "%s"\n' "$tun_addr"
-			printf 'nodes       = [\n%s]\n' "$GW_NODES_TOML"
-			[ -n "$active" ] && printf 'active      = "%s"\n' "$active"
-			printf 'dns         = %s\n' "$(format_toml_array "$dns")"
-			printf 'transport   = "%s"\n' "$transport"
-			[ -n "$paths" ] && [ "$paths" -gt 0 ] 2>/dev/null && printf 'paths       = %s\n' "$paths"
-			[ -n "$max_rate" ] && printf 'max-rate    = "%s"\n' "$max_rate"
-			[ -n "$conn_window" ] && printf 'conn-window = "%s"\n' "$conn_window"
-			printf 'control     = "unix:%s"\n' "$MESH_SOCK"
-			if [ "$look" = "quic" ]; then
-				printf 'look        = "quic"\n'
-				[ -n "$look_name" ] && printf 'look-name   = "%s"\n' "$look_name"
-				printf '\n[obfs]\nenabled = false\n'
-			else
-				printf '\n[obfs]\nenabled = %s\n' "$([ "$obfs" = "1" ] && echo true || echo false)"
+	{
+		printf '# =============================================================================\n'
+		printf '# Yamabiko 主配置文件 (%s)\n' "$cfg_path"
+		printf '# 适用版本: yamabiko v313.33+（由 luci-app-yamabiko 渲染，亦可直接手工编辑）\n'
+		printf '# =============================================================================\n\n'
+
+		printf '# ── 运行模式与 TUN 适配器 ───────────────────────────────────────────────────\n'
+		printf 'mode         = "adapter"            # "adapter" (TUN) 或 "proxy" (仅 SOCKS5/HTTP)\n'
+		printf 'tun          = "yamabiko0"          # 虚拟网卡名\n'
+		printf 'tun-addr     = "%s"\n' "$tun_addr"
+		printf '# tun-mtu    = 1380                 # 可选：自定义 TUN MTU\n'
+		printf '# mtu        = 1452                 # 可选：外层物理链路 MTU\n'
+		printf '# socks-listen = "127.0.0.1:10808"  # 可选：同时开启 SOCKS5 & HTTP-CONNECT\n\n'
+
+		printf '# ── 节点列表与主出口 ────────────────────────────────────────────────────────\n'
+		if [ "$gw_en" = "1" ]; then
+			printf 'nodes = [\n%s]\n' "$GW_NODES_TOML"
+			[ -n "$active" ] && printf 'active       = "%s"\n' "$active" || printf '# active     = ""\n'
+		else
+			printf 'nodes        = []                   # 当前 TUN 网关已关闭（仅运行 Mesh）\n'
+			if [ -n "$GW_NODES_TOML" ]; then
+				printf '# 开启 TUN 网关时将自动启用以下节点：\n'
+				printf '# nodes = [\n%s# ]\n' "$GW_NODES_TOML"
+				[ -n "$active" ] && printf '# active     = "%s"\n' "$active"
 			fi
-			printf '\n[fec]\nenabled = %s\n' "$([ "$fec" = "1" ] && echo true || echo false)"
-			if [ "$streams_udp" = "1" ]; then
-				printf '\n[streams]\ntcp = true\nudp = true\n'
-			fi
-			if command -v iptables >/dev/null 2>&1; then
-				printf '\n[gateway]\nenabled = true\n'
-				if [ "$lan_acl_gw" = "1" ] && [ "$lan_acl_mode" = "allow" ] && [ -n "$GW_ACL_IPS" ]; then
-					local gw_lans="" item old_ifs="$IFS"
-					IFS=','
-					for item in $GW_ACL_IPS; do
-						item="$(printf '%s' "$item" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-						[ -n "$item" ] || continue
-						case "$item" in */*) ;; *) item="${item}/32" ;; esac
-						[ -n "$gw_lans" ] && gw_lans="${gw_lans}, "
-						gw_lans="${gw_lans}\"${item}\""
-					done
-					IFS="$old_ifs"
-					[ -n "$gw_lans" ] && printf 'lan     = [%s]\n' "$gw_lans"
-				fi
-			fi
-			printf '\n[route]\n'
-			[ -n "$domestic" ] && printf 'domestic = "%s"\n' "$domestic"
-			printf 'ipv6     = "%s"\n' "$ipv6"
-			[ -n "$direct_cidrs" ] && printf 'direct   = %s\n' "$(format_toml_array "$direct_cidrs")"
-			[ -n "$GW_RULES_TOML" ] && printf 'rules    = [\n%s]\n' "$GW_RULES_TOML"
-			if [ -n "$GW_LANES_LINES" ]; then
-				printf '\n[lanes]\n%s' "$GW_LANES_LINES"
-			fi
-			printf '\n[names]\nenabled  = true\n'
-			printf 'auto     = %s\n' "$([ "$auto_probe" = "1" ] && echo true || echo false)"
-			printf 'remember = true\n'
-			[ -n "$domestic_dns" ] && printf 'domestic = %s\n' "$(format_toml_array "$domestic_dns")"
-			if [ "$mesh_en" = "1" ]; then
-				printf '\n[mesh]\n'
-				if [ -d "${BASE_DIR}/mesh" ] && [ -n "$(ls -A "${BASE_DIR}/mesh" 2>/dev/null)" ]; then
-					printf 'dir  = "mesh"\n'
-				fi
-				printf 'find = %s\n' "$([ "$find_opt" = "1" ] && echo true || echo false)"
-			fi
-		} > "$CONFIG_TOML"
-		chmod 600 "$CONFIG_TOML"
-	elif [ "$mesh_en" = "1" ]; then
-		local tun_addr
-		config_get tun_addr mesh tun_addr "10.9.99.2/24"
-		[ -n "$tun_addr" ] || tun_addr="10.9.99.2/24"
-		{
-			printf 'mode     = "adapter"\n'
-			printf 'tun      = "yamabiko0"\n'
-			printf 'tun-addr = "%s"\n' "$tun_addr"
-			printf 'nodes    = []\n'
-			printf 'dns      = []\n'
-			printf 'control  = "unix:%s"\n' "$MESH_SOCK"
-			printf '\n[mesh]\n'
-			if [ -d "${BASE_DIR}/mesh" ] && [ -n "$(ls -A "${BASE_DIR}/mesh" 2>/dev/null)" ]; then
-				printf 'dir  = "mesh"\n'
-			fi
-			printf 'find = %s\n' "$([ "$find_opt" = "1" ] && echo true || echo false)"
-		} > "$CONFIG_TOML"
-		chmod 600 "$CONFIG_TOML"
-	fi
+		fi
+		printf '\n'
+
+		printf '# ── 传输、并发路径、伪装与流控 ──────────────────────────────────────────────\n'
+		printf '%stransport    = "%s"                # udp | faketcp | faketcp-auto\n' "$pfx" "$transport"
+		printf '%spaths        = %s                    # 并发路径数（多路径选优与抗丢包）\n' "$pfx" "${paths:-4}"
+		if [ "$look" = "quic" ]; then
+			printf '%slook         = "quic"               # Chrome QUIC Initial 伪装\n' "$pfx"
+			printf '%slook-name    = "%s"\n' "$pfx" "$look_name"
+		else
+			printf '# look       = "quic"               # 可选：Chrome QUIC Initial 伪装（需关闭 obfs）\n'
+			printf '# look-name  = ""                   # v313.33+ 留空自动从 16 个站点挑选并防 SNI 阻断\n'
+		fi
+		[ -n "$max_rate" ] && printf '%smax-rate     = "%s"\n' "$pfx" "$max_rate" || printf '# max-rate   = "100M"               # 可选：上行限速\n'
+		[ -n "$conn_window" ] && printf '%sconn-window  = "%s"\n' "$pfx" "$conn_window" || printf '# conn-window = "32M"               # 可选：总流窗口\n'
+		printf '\n'
+
+		printf '# ── 上游 DNS 与本地控制接口 ─────────────────────────────────────────────────\n'
+		if [ "$gw_en" = "1" ]; then
+			printf 'dns          = %s\n' "$(format_toml_array "$dns")"
+		else
+			printf 'dns          = []                   # 纯 Mesh 模式不接管 DNS\n'
+			printf '# dns        = %s\n' "$(format_toml_array "$dns")"
+		fi
+		printf 'control      = "unix:%s"\n' "$MESH_SOCK"
+		printf '# metrics    = "127.0.0.1:9302"     # 可选：Prometheus 指标端口\n\n'
+
+		printf '# ── 混淆、前向纠错与流模式 ──────────────────────────────────────────────────\n'
+		printf '%s[obfs]\n' "$pfx"
+		if [ "$look" = "quic" ]; then
+			printf '%senabled = false\n\n' "$pfx"
+		else
+			printf '%senabled = %s\n\n' "$pfx" "$([ "$obfs" = "1" ] && echo true || echo false)"
+		fi
+
+		printf '%s[fec]\n' "$pfx"
+		printf '%senabled = %s\n\n' "$pfx" "$([ "$fec" = "1" ] && echo true || echo false)"
+
+		printf '%s[streams]\n' "$pfx"
+		printf '%stcp   = true                        # TCP 流模式（丢包线路显著提速）\n' "$pfx"
+		printf '%sudp   = %s                       # UDP 流模式（312.25+ 加速 HTTP/3 / QUIC）\n' "$pfx" "$([ "$streams_udp" = "1" ] && echo true || echo false)"
+		printf '%shttp3 = false                       # false 时让浏览器回落 TCP 流模式，首屏更快\n\n' "$pfx"
+
+		printf '# ── 局域网透明网关（需路由器安装 iptables-nft）──────────────────────────────\n'
+		local gw_pfx="# "
+		if [ "$gw_en" = "1" ] && command -v iptables >/dev/null 2>&1; then
+			gw_pfx=""
+		fi
+		printf '%s[gateway]\n' "$gw_pfx"
+		printf '%senabled = true\n' "$gw_pfx"
+		if [ "$lan_acl_gw" = "1" ] && [ "$lan_acl_mode" = "allow" ] && [ -n "$GW_ACL_IPS" ]; then
+			local gw_lans="" item old_ifs="$IFS"
+			IFS=','
+			for item in $GW_ACL_IPS; do
+				item="$(printf '%s' "$item" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+				[ -n "$item" ] || continue
+				case "$item" in */*) ;; *) item="${item}/32" ;; esac
+				[ -n "$gw_lans" ] && gw_lans="${gw_lans}, "
+				gw_lans="${gw_lans}\"${item}\""
+			done
+			IFS="$old_ifs"
+			[ -n "$gw_lans" ] && printf '%slan     = [%s]\n' "$gw_pfx" "$gw_lans"
+		else
+			printf '# lan     = ["10.0.0.0/24"]\n'
+		fi
+		printf '\n'
+
+		printf '# ── 分流路由与规则 ──────────────────────────────────────────────────────────\n'
+		printf '%s[route]\n' "$pfx"
+		[ -n "$domestic" ] && printf '%sdomestic = "%s"                     # 内置中国大陆 IP 段直连\n' "$pfx" "$domestic" || printf '# domestic = "cn"\n'
+		printf '%sipv6     = "%s"                  # block（防泄露）| direct | tunnel\n' "$pfx" "$ipv6"
+		[ -n "$direct_cidrs" ] && printf '%sdirect   = %s\n' "$pfx" "$(format_toml_array "$direct_cidrs")" || printf '# direct   = ["100.64.0.0/10"]\n'
+		printf '%srefresh  = "24h"                    # 外部规则集自动刷新周期\n' "$pfx"
+		if [ -n "$GW_RULES_TOML" ]; then
+			printf '%srules    = [\n%s%s]\n' "$pfx" "$GW_RULES_TOML" "$pfx"
+		else
+			printf '# rules    = ["suffix,example.com,direct"]\n'
+		fi
+		printf '\n'
+
+		printf '# ── 多通道并行分流 (lanes) ──────────────────────────────────────────────────\n'
+		if [ -n "$GW_LANES_LINES" ]; then
+			printf '%s[lanes]\n%s\n' "$pfx" "$GW_LANES_LINES"
+		else
+			printf '# [lanes]\n# ai = "us"\n\n'
+		fi
+
+		printf '# ── 智能域名解析与自动探测 ──────────────────────────────────────────────────\n'
+		printf '%s[names]\n' "$pfx"
+		printf '%senabled     = true\n' "$pfx"
+		printf '%sauto        = %s                  # 未命中规则的域名通过 ECS 探测自动分流\n' "$pfx" "$([ "$auto_probe" = "1" ] && echo true || echo false)"
+		printf '%sremember    = true                  # 持久化记忆探测结果\n' "$pfx"
+		printf '%sdomestic    = %s\n' "$pfx" "$(format_toml_array "$domestic_dns")"
+		printf '%sprobe       = ["8.8.8.8", "8.8.4.4"]\n' "$pfx"
+		printf '%sserve-stale = "1h"                  # 过期缓存先返回再后台刷新\n\n' "$pfx"
+
+		printf '# ── 去中心化 Mesh 组网 ──────────────────────────────────────────────────────\n'
+		local m_pfx=""
+		[ "$mesh_en" = "1" ] || m_pfx="# "
+		printf '%s[mesh]\n' "$m_pfx"
+		if [ -d "${base_dir}/mesh" ] && [ -n "$(ls -A "${base_dir}/mesh" 2>/dev/null)" ]; then
+			printf '%sdir  = "mesh"\n' "$m_pfx"
+		else
+			printf '# dir  = "mesh"\n'
+		fi
+		printf '%sfind = %s\n\n' "$m_pfx" "$([ "$find_opt" = "1" ] && echo true || echo false)"
+
+		printf '# ── 按本机进程分流（可选）───────────────────────────────────────────────────\n'
+		printf '# [apps]\n'
+		printf '# direct = ["aria2c"]\n\n'
+
+		printf '# ── 订阅地址（可选）─────────────────────────────────────────────────────────\n'
+		printf '# [subscription]\n'
+		printf '# url = "https://example.com/sub"\n'
+	} > "$cfg_path"
+	chmod 600 "$cfg_path"
 }
 
 start_instance() {
@@ -502,15 +573,17 @@ start_instance() {
 }
 
 start_adapter() {
-	local gw_en mesh_en
+	local gw_en mesh_en cfg_path
 	config_get gw_en gateway enabled "0"
 	config_get mesh_en mesh enabled "0"
+	config_get cfg_path main config_file "/etc/yamabiko/config.toml"
+	[ -n "$cfg_path" ] || cfg_path="/etc/yamabiko/config.toml"
 	[ "$gw_en" = "1" ] || [ "$mesh_en" = "1" ] || return 1
 
-	[ -s "$CONFIG_TOML" ] || render
-	[ -s "$CONFIG_TOML" ] || return 1
+	[ -s "$cfg_path" ] || render
+	[ -s "$cfg_path" ] || return 1
 
-	chmod 600 "$CONFIG_TOML"
+	chmod 600 "$cfg_path"
 	rm -f "$MESH_SOCK"
 
 	local acl_m acl_gw acl_s acl_ips=""
@@ -535,9 +608,9 @@ start_adapter() {
 
 	procd_open_instance "adapter"
 	if [ "$VERBOSE" = "1" ]; then
-		procd_set_param command "$YAMABIKO_BIN" -config "$CONFIG_TOML" -v
+		procd_set_param command "$YAMABIKO_BIN" -config "$cfg_path" -v
 	else
-		procd_set_param command "$YAMABIKO_BIN" -config "$CONFIG_TOML"
+		procd_set_param command "$YAMABIKO_BIN" -config "$cfg_path"
 	fi
 	procd_set_param env GOMEMLIMIT=96MiB
 	procd_set_param respawn 3600 5 5

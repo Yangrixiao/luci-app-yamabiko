@@ -97,14 +97,6 @@ function renderDashboard(st, gw, ms, onRestart) {
 	topBadges.push(renderBadge('总内存: ' + formatMem(totalRss), '#1565c0'));
 
 	var subBadges = [];
-	if ((st.enabled_count || 0) === 0) {
-		subBadges.push(renderBadge('SOCKS5 实例: 未启用', '#757575'));
-	} else if ((st.running_count || 0) > 0) {
-		subBadges.push(renderBadge('SOCKS5 实例: 运行中 (' + st.running_count + '/' + st.enabled_count + ')', '#2e7d32'));
-	} else {
-		subBadges.push(renderBadge('SOCKS5 实例: 未运行 (0/' + st.enabled_count + ')', '#ed6c02'));
-	}
-
 	if (!gw.gateway_enabled) {
 		subBadges.push(renderBadge('TUN 网关: 已关闭', '#757575'));
 	} else if (gw.running) {
@@ -112,6 +104,14 @@ function renderDashboard(st, gw, ms, onRestart) {
 		subBadges.push(renderBadge('TUN 网关: 运行中' + exitName, '#2e7d32'));
 	} else {
 		subBadges.push(renderBadge('TUN 网关: 未运行', '#d32f2f'));
+	}
+
+	if ((st.enabled_count || 0) === 0) {
+		subBadges.push(renderBadge('SOCKS5 实例: 未启用', '#757575'));
+	} else if ((st.running_count || 0) > 0) {
+		subBadges.push(renderBadge('SOCKS5 实例: 运行中 (' + st.running_count + '/' + st.enabled_count + ')', '#2e7d32'));
+	} else {
+		subBadges.push(renderBadge('SOCKS5 实例: 未运行 (0/' + st.enabled_count + ')', '#ed6c02'));
 	}
 
 	if (!ms.mesh_enabled) {
@@ -206,6 +206,12 @@ return view.extend({
 		o.default = '/usr/bin/yamabiko';
 		o.placeholder = '/usr/bin/yamabiko';
 		o.rmempty = false;
+
+		o = s.option(form.Value, 'config_file', '配置文件路径');
+		o.default = '/etc/yamabiko/config.toml';
+		o.placeholder = '/etc/yamabiko/config.toml';
+		o.rmempty = false;
+		o.description = '主配置文件路径，界面保存与「配置文件」编辑器均读写此文件。';
 
 		o = s.option(form.Flag, 'verbose', '详细日志 (-v)');
 		o.default = '0';

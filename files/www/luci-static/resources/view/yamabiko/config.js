@@ -165,8 +165,10 @@ return view.extend({
 			})
 		}, '保存并重启服务');
 
+		var cfgFile = (initial && initial.file) || '/etc/yamabiko/config.toml';
+
 		return E('div', { 'class': 'cbi-map' }, [
-			E('h2', {}, 'Yamabiko 配置文件 (/etc/yamabiko/config.toml)'),
+			E('h2', {}, 'Yamabiko 配置文件 (' + cfgFile + ')'),
 			E('div', { 'class': 'cbi-map-descr' },
 				'全插件唯一主配置文件。在各界面点击「保存并应用」会自动同步写入此文件；你也可以直接在此手动编辑并点「保存并重启服务」直接生效（每次保存自动备份 .bak）。'),
 			E('div', { 'class': 'cbi-section', 'style': 'padding:14px 16px;' }, [

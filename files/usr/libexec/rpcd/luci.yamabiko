@@ -81,18 +81,26 @@ mesh_http_post() {
 	esac
 }
 
+get_config_path() {
+	local p
+	config_get p main config_file "/etc/yamabiko/config.toml"
+	[ -n "$p" ] || p="/etc/yamabiko/config.toml"
+	printf '%s' "$p"
+}
+
 collect_gateway_status() {
 	config_load yamabiko
-	local main_en gw_en bin
+	local main_en gw_en bin cfg_path
 	config_get main_en main enabled "0"
 	config_get gw_en gateway enabled "0"
 	config_get bin main binary "/usr/bin/yamabiko"
+	cfg_path="$(get_config_path)"
 
 	local bin_ok="false"
 	[ -x "$bin" ] && bin_ok="true"
 
 	local pid="" running="false" sock_ready="false" rss_kb=0
-	if [ "$gw_en" = "1" ] && pid="$(get_pid_for_cfg "$CONFIG_TOML")"; then
+	if [ "$gw_en" = "1" ] && pid="$(get_pid_for_cfg "$cfg_path")"; then
 		running="true"
 		rss_kb="$(get_rss_kb "$pid")"
 		[ -z "$rss_kb" ] && rss_kb=0
@@ -145,11 +153,12 @@ collect_mesh_status() {
 	config_get gw_en gateway enabled "0"
 	config_get bin main binary "/usr/bin/yamabiko"
 
-	local bin_ok="false"
+	local bin_ok="false" cfg_path
 	[ -x "$bin" ] && bin_ok="true"
+	cfg_path="$(get_config_path)"
 
 	local pid="" running="false" sock_ready="false" rss_kb=0
-	if pid="$(get_pid_for_cfg "$CONFIG_TOML")"; then
+	if pid="$(get_pid_for_cfg "$cfg_path")"; then
 		running="true"
 		rss_kb="$(get_rss_kb "$pid")"
 		[ -z "$rss_kb" ] && rss_kb=0
@@ -273,34 +282,39 @@ collect_logs() {
 }
 
 handle_config_read() {
-	local content=""
-	if [ ! -f "$CONFIG_TOML" ]; then
+	config_load yamabiko
+	local cfg_path content=""
+	cfg_path="$(get_config_path)"
+	if [ ! -f "$cfg_path" ]; then
 		/etc/init.d/yamabiko render >/dev/null 2>&1 || true
 	fi
-	if [ -r "$CONFIG_TOML" ]; then
-		content="$(cat "$CONFIG_TOML")"
+	if [ -r "$cfg_path" ]; then
+		content="$(cat "$cfg_path")"
 	fi
 	json_init
 	json_add_boolean "ok" 1
-	json_add_string "file" "$CONFIG_TOML"
+	json_add_string "file" "$cfg_path"
 	json_add_string "content" "$content"
 	json_dump
 }
 
 handle_config_write() {
-	local content="$1" do_restart="$2"
-	mkdir -p /etc/yamabiko
-	chmod 700 /etc/yamabiko
-	[ -f "$CONFIG_TOML" ] && cp -f "$CONFIG_TOML" "${CONFIG_TOML}.bak"
-	printf '%s\n' "$content" > "$CONFIG_TOML"
-	chmod 600 "$CONFIG_TOML"
+	config_load yamabiko
+	local content="$1" do_restart="$2" cfg_path dir_path
+	cfg_path="$(get_config_path)"
+	dir_path="$(dirname "$cfg_path")"
+	mkdir -p "$dir_path"
+	chmod 700 "$dir_path" 2>/dev/null || true
+	[ -f "$cfg_path" ] && cp -f "$cfg_path" "${cfg_path}.bak"
+	printf '%s\n' "$content" > "$cfg_path"
+	chmod 600 "$cfg_path"
 	local bytes
-	bytes="$(wc -c < "$CONFIG_TOML" 2>/dev/null || echo 0)"
+	bytes="$(wc -c < "$cfg_path" 2>/dev/null || echo 0)"
 	if [ "$do_restart" = "1" ]; then
 		/etc/init.d/yamabiko restart >/dev/null 2>&1 || true
 		sleep 2
 	fi
-	printf '{"ok":true,"file":"%s","bytes":%d}\n' "$CONFIG_TOML" "$bytes"
+	printf '{"ok":true,"file":"%s","bytes":%d}\n' "$(json_escape "$cfg_path")" "$bytes"
 }
 
 case "$1" in
