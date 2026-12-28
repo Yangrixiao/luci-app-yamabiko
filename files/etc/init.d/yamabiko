@@ -216,8 +216,8 @@ build_node_uri() {
 		if [ "$look" = "quic" ]; then
 			q="look=quic"
 			[ -n "$look_name" ] && q="${q}&look-name=${look_name}"
-		elif [ "$obfs" = "0" ]; then
-			q="obfs=none"
+		elif [ "$obfs" != "0" ]; then
+			q="obfs=tls"
 		fi
 	fi
 	if [ -n "$q" ]; then
