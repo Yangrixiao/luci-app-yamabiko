@@ -10,28 +10,28 @@
 			"uci": { "yamabiko": true }
 		}
 	},
-	"admin/services/yamabiko/overview": {
-		"title": "概览与全局",
+	"admin/services/yamabiko/basic": {
+		"title": "基本设置",
 		"order": 10,
 		"action": {
 			"type": "view",
-			"path": "yamabiko/overview"
+			"path": "yamabiko/basic"
 		}
 	},
-	"admin/services/yamabiko/tunnels": {
-		"title": "隧道实例",
+	"admin/services/yamabiko/nodes": {
+		"title": "节点与分流",
 		"order": 20,
 		"action": {
 			"type": "view",
-			"path": "yamabiko/tunnels"
+			"path": "yamabiko/nodes"
 		}
 	},
-	"admin/services/yamabiko/gateway": {
-		"title": "TUN 网关",
+	"admin/services/yamabiko/acl": {
+		"title": "访问控制",
 		"order": 30,
 		"action": {
 			"type": "view",
-			"path": "yamabiko/gateway"
+			"path": "yamabiko/acl"
 		}
 	},
 	"admin/services/yamabiko/mesh": {
@@ -44,7 +44,7 @@
 	},
 	"admin/services/yamabiko/config": {
 		"title": "配置文件",
-		"order": 45,
+		"order": 50,
 		"action": {
 			"type": "view",
 			"path": "yamabiko/config"
@@ -52,7 +52,7 @@
 	},
 	"admin/services/yamabiko/logs": {
 		"title": "运行日志",
-		"order": 50,
+		"order": 60,
 		"action": {
 			"type": "view",
 			"path": "yamabiko/logs"

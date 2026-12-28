@@ -5,35 +5,14 @@
 'require rpc';
 'require ui';
 
-var callStatus = rpc.declare({
-	object: 'luci.yamabiko',
-	method: 'status'
-});
-
-var callGatewayStatus = rpc.declare({
-	object: 'luci.yamabiko',
-	method: 'gateway_status'
-});
-
-var callMeshStatus = rpc.declare({
-	object: 'luci.yamabiko',
-	method: 'mesh_status'
-});
-
-var callRestart = rpc.declare({
-	object: 'luci.yamabiko',
-	method: 'restart'
-});
-
-var callCheckUpdate = rpc.declare({
-	object: 'luci.yamabiko',
-	method: 'check_update'
-});
-
-var callDoUpdate = rpc.declare({
-	object: 'luci.yamabiko',
-	method: 'do_update'
-});
+var callStatus = rpc.declare({ object: 'luci.yamabiko', method: 'status' });
+var callGatewayStatus = rpc.declare({ object: 'luci.yamabiko', method: 'gateway_status' });
+var callMeshStatus = rpc.declare({ object: 'luci.yamabiko', method: 'mesh_status' });
+var callConfigList = rpc.declare({ object: 'luci.yamabiko', method: 'config_list' });
+var callGatewaySwitch = rpc.declare({ object: 'luci.yamabiko', method: 'gateway_switch', params: [ 'exit', 'lane' ] });
+var callRestart = rpc.declare({ object: 'luci.yamabiko', method: 'restart' });
+var callCheckUpdate = rpc.declare({ object: 'luci.yamabiko', method: 'check_update' });
+var callDoUpdate = rpc.declare({ object: 'luci.yamabiko', method: 'do_update' });
 
 function renderBadge(text, bg, fg) {
 	return E('span', {
@@ -105,7 +84,7 @@ function handleCheckCoreUpdate() {
 	});
 }
 
-function renderOverviewCard(st, gw, ms, onRestart) {
+function renderDashboard(st, gw, ms, cfg, onRestart) {
 	var topBadges = [];
 	if (!st.binary_ok) {
 		topBadges.push(renderBadge('未找到 yamabiko 二进制', '#d32f2f'));
@@ -113,22 +92,22 @@ function renderOverviewCard(st, gw, ms, onRestart) {
 		topBadges.push(renderBadge('核心 v' + (st.version || '未知'), '#37474f'));
 	}
 
-	// Calculate total memory without double-counting shared TUN/Mesh process
 	var adapterRss = (gw && gw.running) ? (gw.rss_kb || 0) : ((ms && ms.running) ? (ms.rss_kb || 0) : 0);
 	var totalRss = (st.total_rss_kb || 0) + adapterRss;
 	topBadges.push(renderBadge('总内存: ' + formatMem(totalRss), '#1565c0'));
 
-	// 3 submodule status cards
 	var subBadges = [];
 	if (!st.tunnels_enabled) {
-		subBadges.push(renderBadge('隧道实例: 已关闭', '#757575'));
+		subBadges.push(renderBadge('SOCKS5 实例: 已关闭', '#757575'));
 	} else if ((st.running_count || 0) > 0) {
-		subBadges.push(renderBadge('隧道实例: 运行中 (' + st.running_count + '/' + (st.enabled_count || 0) + ')', '#2e7d32'));
+		subBadges.push(renderBadge('SOCKS5 实例: 运行中 (' + st.running_count + '/' + (st.enabled_count || 0) + ')', '#2e7d32'));
 	} else {
-		subBadges.push(renderBadge('隧道实例: 未运行 (0/' + (st.enabled_count || 0) + ')', '#ed6c02'));
+		subBadges.push(renderBadge('SOCKS5 实例: 未运行 (0/' + (st.enabled_count || 0) + ')', '#ed6c02'));
 	}
 
-	if (!gw.gateway_enabled) {
+	if (cfg && cfg.custom_enabled) {
+		subBadges.push(renderBadge(cfg.custom_running ? 'config.toml 模式: 运行中' : 'config.toml 模式: 未运行', cfg.custom_running ? '#2e7d32' : '#ed6c02'));
+	} else if (!gw.gateway_enabled) {
 		subBadges.push(renderBadge('TUN 网关: 已关闭', '#757575'));
 	} else if (gw.running) {
 		var exitName = (gw.detail && gw.detail.active) ? (' · ' + gw.detail.active) : '';
@@ -137,7 +116,7 @@ function renderOverviewCard(st, gw, ms, onRestart) {
 		subBadges.push(renderBadge('TUN 网关: 未运行', '#d32f2f'));
 	}
 
-	if (!ms.mesh_enabled) {
+	if (!ms.mesh_enabled && !(cfg && cfg.custom_enabled)) {
 		subBadges.push(renderBadge('Mesh 组网: 已关闭', '#757575'));
 	} else if (ms.running && ms.mesh && ms.mesh.state === 'in') {
 		var cnt = Array.isArray(ms.mesh.nodes) ? ms.mesh.nodes.length : 0;
@@ -148,6 +127,43 @@ function renderOverviewCard(st, gw, ms, onRestart) {
 		subBadges.push(renderBadge('Mesh 组网: 未运行', '#d32f2f'));
 	}
 
+	var rightBtns = [];
+	if (gw && gw.running && gw.detail && Array.isArray(gw.detail.exits) && gw.detail.exits.length > 0) {
+		var swSel = E('select', { 'class': 'cbi-input-select', 'style': 'margin-right:6px;' },
+			gw.detail.exits.map(function(n) {
+				var opt = E('option', { 'value': n }, n);
+				if (gw.detail.active === n) opt.selected = true;
+				return opt;
+			})
+		);
+		rightBtns.push(swSel);
+		rightBtns.push(E('button', {
+			'class': 'btn cbi-button cbi-button-positive',
+			'style': 'margin-right:8px;',
+			'click': ui.createHandlerFn(this, function() {
+				var target = swSel.value;
+				return callGatewaySwitch(target, '').then(function(res) {
+					if (res && res.ok) {
+						ui.addNotification(null, E('p', '已无缝热切换主出口至 ' + target), 'info');
+						setTimeout(function() { window.location.reload(); }, 800);
+					} else {
+						ui.addNotification(null, E('p', '热切换失败: ' + ((res && res.error) || '未知错误')), 'error');
+					}
+				});
+			})
+		}, '热切换出口'));
+	}
+
+	rightBtns.push(E('button', {
+		'class': 'btn cbi-button',
+		'style': 'margin-right:8px;',
+		'click': ui.createHandlerFn(this, handleCheckCoreUpdate)
+	}, '检查核心更新'));
+	rightBtns.push(E('button', {
+		'class': 'btn cbi-button cbi-button-action',
+		'click': ui.createHandlerFn(this, onRestart)
+	}, '重启服务'));
+
 	return E('div', {
 		'class': 'cbi-section',
 		'style': 'padding:14px 16px;margin-bottom:14px;'
@@ -156,20 +172,10 @@ function renderOverviewCard(st, gw, ms, onRestart) {
 			'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;'
 		}, [
 			E('div', {}, topBadges),
-			E('div', {}, [
-				E('button', {
-					'class': 'btn cbi-button',
-					'style': 'margin-right:8px;',
-					'click': ui.createHandlerFn(this, handleCheckCoreUpdate)
-				}, '检查核心更新'),
-				E('button', {
-					'class': 'btn cbi-button cbi-button-action',
-					'click': ui.createHandlerFn(this, onRestart)
-				}, '重启服务')
-			])
+			E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;' }, rightBtns)
 		]),
 		E('div', { 'style': 'padding-top:8px;border-top:1px solid rgba(128,128,128,0.2);' }, [
-			E('span', { 'style': 'font-size:12px;opacity:0.75;margin-right:8px;' }, '子模块状态：'),
+			E('span', { 'style': 'font-size:12px;opacity:0.75;margin-right:8px;' }, '运行状态：'),
 			E('span', {}, subBadges)
 		])
 	]);
@@ -179,15 +185,10 @@ return view.extend({
 	load: function() {
 		return Promise.all([
 			uci.load('yamabiko'),
-			callStatus().catch(function() {
-				return { enabled: false, tunnels_enabled: true, binary_ok: false, version: '', running_count: 0, enabled_count: 0, total_rss_kb: 0, instances: [] };
-			}),
-			callGatewayStatus().catch(function() {
-				return { gateway_enabled: false, running: false, rss_kb: 0, lan_hosts: [] };
-			}),
-			callMeshStatus().catch(function() {
-				return { mesh_enabled: false, running: false, rss_kb: 0, mesh: null };
-			})
+			callStatus().catch(function() { return { tunnels_enabled: true, binary_ok: false, version: '', running_count: 0, enabled_count: 0, total_rss_kb: 0, instances: [] }; }),
+			callGatewayStatus().catch(function() { return { gateway_enabled: false, running: false, rss_kb: 0, detail: null }; }),
+			callMeshStatus().catch(function() { return { mesh_enabled: false, running: false, rss_kb: 0, mesh: null }; }),
+			callConfigList().catch(function() { return { custom_enabled: false, custom_running: false }; })
 		]);
 	},
 
@@ -195,59 +196,35 @@ return view.extend({
 		var st = data[1] || {};
 		var gw = data[2] || {};
 		var ms = data[3] || {};
+		var cfg = data[4] || {};
 
-		var m = new form.Map('yamabiko', 'Yamabiko 概览与全局设置',
-			'在此查看核心版本、在线更新与内网 IP 访问控制。「隧道实例」「TUN 网关」「Mesh 组网」三个子模块各自独立启停，互不依赖。');
+		var m = new form.Map('yamabiko', 'Yamabiko 基本设置',
+			'在此查看服务总览、检查更新核心并控制各功能模块。SOCKS5 实例、TUN 网关、Mesh 组网与自定义 config.toml 均可按需独立启停。');
 
-		var s = m.section(form.NamedSection, 'main', 'global', '全局配置');
+		var s = m.section(form.NamedSection, 'main', 'global', '基础与模式设置');
 		s.addremove = false;
 		s.anonymous = false;
 
-		s.tab('general', '全局参数');
-		s.tab('acl', '内网 IP 控制');
-
 		var o;
-		o = s.taboption('general', form.Value, 'binary', '核心二进制路径');
+		o = s.option(form.Flag, 'tunnels_enabled', '启用 SOCKS5 隧道实例');
+		o.rmempty = false;
+		o.default = '1';
+		o.description = '在「节点与分流 → SOCKS5 实例」中管理多个本地代理端口，可对接 honk / dae / nikki，不修改系统路由。';
+
+		o = s.option(form.Flag, 'custom_enabled', '启用自定义配置文件 (/etc/yamabiko/config.toml)');
+		o.rmempty = false;
+		o.default = '0';
+		o.description = '开启后直接使用「配置文件」页维护的 /etc/yamabiko/config.toml 启动主实例（替代 TUN 网关与 Mesh 的表单生成逻辑）。';
+
+		o = s.option(form.Value, 'binary', '核心二进制路径');
 		o.default = '/usr/bin/yamabiko';
 		o.placeholder = '/usr/bin/yamabiko';
 		o.rmempty = false;
 
-		o = s.taboption('general', form.Flag, 'verbose', '详细日志 (-v)');
+		o = s.option(form.Flag, 'verbose', '详细日志 (-v)');
 		o.default = '0';
 		o.rmempty = false;
-		o.description = '排障时可临时开启，在「运行日志」标签页查看详细握手与选路信息。';
-
-		o = s.taboption('acl', form.ListValue, 'lan_acl_mode', '内网 IP 访问控制模式');
-		o.value('off', '不限制（全部内网设备均可经过服务）');
-		o.value('allow', '白名单模式（仅下方列表 IP 经过服务，其余直连 WAN）');
-		o.value('deny', '黑名单模式（下方列表 IP 绕过直连 WAN，其余经过服务）');
-		o.default = 'off';
-		o.rmempty = false;
-
-		o = s.taboption('acl', form.DynamicList, 'lan_acl_ips', '内网 IP / 网段列表');
-		o.placeholder = '如: 10.0.0.2 或 192.168.1.0/24';
-		o.datatype = 'ip4addr';
-		o.depends('lan_acl_mode', 'allow');
-		o.depends('lan_acl_mode', 'deny');
-		o.description = '支持单个 IPv4 或 CIDR 网段，也可直接从下拉列表选择当前局域网设备。';
-		var lanHosts = (gw && Array.isArray(gw.lan_hosts)) ? gw.lan_hosts : [];
-		for (var h = 0; h < lanHosts.length; h++) {
-			var label = lanHosts[h].ip + (lanHosts[h].name ? (' (' + lanHosts[h].name + ')') : '');
-			o.value(lanHosts[h].ip, label);
-		}
-
-		o = s.taboption('acl', form.Flag, 'lan_acl_gateway', '作用于 TUN 网关');
-		o.default = '1';
-		o.rmempty = false;
-		o.depends('lan_acl_mode', 'allow');
-		o.depends('lan_acl_mode', 'deny');
-
-		o = s.taboption('acl', form.Flag, 'lan_acl_socks', '作用于局域网 SOCKS5 端口');
-		o.default = '0';
-		o.rmempty = false;
-		o.depends('lan_acl_mode', 'allow');
-		o.depends('lan_acl_mode', 'deny');
-		o.description = '仅限制监听非 127.0.0.1（如 0.0.0.0:10808）的 SOCKS5 端口入站访问，始终放行本机 127.0.0.1。';
+		o.description = '排障时可临时开启，在「运行日志」查看详细握手与选路信息。';
 
 		var self = this;
 		var doRestart = function() {
@@ -261,7 +238,7 @@ return view.extend({
 
 		return m.render().then(function(mapEl) {
 			return E('div', {}, [
-				renderOverviewCard.call(self, st, gw, ms, doRestart),
+				renderDashboard.call(self, st, gw, ms, cfg, doRestart),
 				mapEl
 			]);
 		});
@@ -273,7 +250,7 @@ return view.extend({
 		}).then(function() {
 			return callRestart();
 		}).then(function() {
-			ui.addNotification(null, E('p', '全局配置已保存并重启 Yamabiko'), 'info');
+			ui.addNotification(null, E('p', '基本设置已保存并重启 Yamabiko'), 'info');
 			setTimeout(function() { window.location.reload(); }, 1000);
 		}).catch(function(err) {
 			ui.addNotification(null, E('p', '应用失败: ' + (err.message || err)), 'error');
