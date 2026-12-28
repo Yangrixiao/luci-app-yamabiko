@@ -1,0 +1,94 @@
+#!/bin/sh
+# Periodic watchdog for luci-app-yamabiko:
+# 1. Detects DDNS IP rotation on domain-based endpoints
+# 2. Detects FD / RSS memory leaks (e.g. prolonged reconnect attempts)
+# Restarts yamabiko automatically when triggered.
+
+. /lib/functions.sh
+
+CONF_DIR="/var/etc/yamabiko"
+MAX_FDS=500
+MAX_RSS_KB=131072
+NEED_RESTART=0
+
+resolve_host_ip() {
+	local host="$1"
+	case "$host" in
+		''|*:*|*[!0-9a-zA-Z.-]*) return 1 ;;
+	esac
+	if printf '%s' "$host" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+		return 1
+	fi
+	nslookup "$host" 2>/dev/null | awk '/^Name:/{f=1;next} f && /^Address( 1)?:/{for(i=2;i<=NF;i++) if($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/){print $i; exit}}'
+}
+
+get_pid_for_cfg() {
+	local cfg="$1"
+	local p cmd
+	for p in /proc/[0-9]*; do
+		[ -r "$p/cmdline" ] || continue
+		cmd="$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)"
+		case "$cmd" in
+			*"yamabiko"*"$cfg"*)
+				echo "${p##*/}"
+				return 0
+				;;
+		esac
+	done
+	return 1
+}
+
+check_instance() {
+	local section="$1"
+	local ren name server
+	config_get ren "$section" enabled "0"
+	[ "$ren" = "1" ] || return 0
+
+	config_get name "$section" name "$section"
+	config_get server "$section" server ""
+	[ -n "$server" ] || return 0
+
+	local safe_name
+	safe_name="$(printf '%s' "$name" | tr -cd 'A-Za-z0-9_.-')"
+	[ -n "$safe_name" ] || safe_name="$section"
+
+	local cfg="${CONF_DIR}/${safe_name}.toml"
+	local pid=""
+	if pid="$(get_pid_for_cfg "$cfg")"; then
+		local fds rss
+		fds="$(ls "/proc/${pid}/fd" 2>/dev/null | wc -l)"
+		rss="$(awk '/^VmRSS:/{print $2; exit}' "/proc/${pid}/status" 2>/dev/null || echo 0)"
+		if [ "${fds:-0}" -gt "$MAX_FDS" ] || [ "${rss:-0}" -gt "$MAX_RSS_KB" ]; then
+			logger -t yamabiko-watchdog "Instance ${safe_name} (pid=${pid}) exceeded threshold (fds=${fds}, rss=${rss}KB); scheduling restart"
+			NEED_RESTART=1
+			return 0
+		fi
+	fi
+
+	# Check DDNS IP rotation
+	local host ipfile old_ip cur_ip
+	host="${server%:*}"
+	ipfile="${CONF_DIR}/${safe_name}.ip"
+	cur_ip="$(resolve_host_ip "$host")"
+	if [ -n "$cur_ip" ]; then
+		old_ip=""
+		[ -r "$ipfile" ] && read -r old_ip < "$ipfile"
+		if [ -n "$old_ip" ] && [ "$old_ip" != "$cur_ip" ]; then
+			logger -t yamabiko-watchdog "DDNS changed for ${safe_name} (${host}: ${old_ip} -> ${cur_ip}); scheduling restart"
+			NEED_RESTART=1
+		elif [ -z "$old_ip" ]; then
+			printf '%s\n' "$cur_ip" > "$ipfile"
+		fi
+	fi
+}
+
+config_load yamabiko
+config_get main_en main enabled "0"
+[ "$main_en" = "1" ] || exit 0
+
+config_foreach check_instance instance
+
+if [ "$NEED_RESTART" = "1" ]; then
+	[ -x /usr/bin/wanroute ] && /usr/bin/wanroute sync >/dev/null 2>&1 || true
+	/etc/init.d/yamabiko restart >/dev/null 2>&1
+fi

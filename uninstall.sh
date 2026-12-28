@@ -8,6 +8,7 @@ ssh -o StrictHostKeyChecking=accept-new "$TARGET" '
   /etc/init.d/yamabiko stop 2>/dev/null || true
   /etc/init.d/yamabiko disable 2>/dev/null || true
   rm -f /etc/init.d/yamabiko \
+        /usr/bin/yamabiko-watchdog \
         /usr/libexec/rpcd/luci.yamabiko \
         /usr/share/luci/menu.d/luci-app-yamabiko.json \
         /usr/share/rpcd/acl.d/luci-app-yamabiko.json

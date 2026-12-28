@@ -8,6 +8,37 @@ CONF_DIR="/var/etc/yamabiko"
 MESH_BASE_DIR="/etc/yamabiko"
 MESH_CFG="${MESH_BASE_DIR}/mesh.toml"
 MESH_SOCK="/var/run/yamabiko-mesh.sock"
+CRON_FILE="/etc/crontabs/root"
+CRON_TAG="# luci-app-yamabiko-watchdog"
+
+resolve_host_ip() {
+	local host="$1"
+	case "$host" in
+		''|*:*|*[!0-9a-zA-Z.-]*) return 1 ;;
+	esac
+	# Skip raw IPv4
+	if printf '%s' "$host" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+		return 1
+	fi
+	nslookup "$host" 2>/dev/null | awk '/^Name:/{f=1;next} f && /^Address( 1)?:/{for(i=2;i<=NF;i++) if($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/){print $i; exit}}'
+}
+
+setup_watchdog_cron() {
+	[ -x /usr/bin/yamabiko-watchdog ] || return 0
+	mkdir -p /etc/crontabs
+	touch "$CRON_FILE"
+	if ! grep -qF "$CRON_TAG" "$CRON_FILE" 2>/dev/null; then
+		printf '*/5 * * * * /usr/bin/yamabiko-watchdog %s\n' "$CRON_TAG" >> "$CRON_FILE"
+		/etc/init.d/cron reload >/dev/null 2>&1 || /etc/init.d/cron restart >/dev/null 2>&1 || true
+	fi
+}
+
+remove_watchdog_cron() {
+	if [ -f "$CRON_FILE" ] && grep -qF "$CRON_TAG" "$CRON_FILE" 2>/dev/null; then
+		grep -vF "$CRON_TAG" "$CRON_FILE" > "${CRON_FILE}.tmp" && mv "${CRON_FILE}.tmp" "$CRON_FILE"
+		/etc/init.d/cron reload >/dev/null 2>&1 || true
+	fi
+}
 
 start_instance() {
 	local section="$1"
@@ -53,8 +84,15 @@ start_instance() {
 	} > "$cfg"
 	chmod 600 "$cfg"
 
+	# Record resolved IPv4 for DDNS change detection in watchdog
+	local host ip
+	host="${server%:*}"
+	ip="$(resolve_host_ip "$host")"
+	[ -n "$ip" ] && printf '%s\n' "$ip" > "${CONF_DIR}/${safe_name}.ip"
+
 	procd_open_instance "$safe_name"
 	procd_set_param command "$YAMABIKO_BIN" -config "$cfg"
+	procd_set_param env GOMEMLIMIT=64MiB
 	procd_set_param respawn 3600 5 5
 	procd_set_param limits nofile="65535 65535"
 	procd_set_param stdout 1
@@ -91,6 +129,7 @@ start_mesh() {
 
 	procd_open_instance "mesh"
 	procd_set_param command "$YAMABIKO_BIN" -config "$MESH_CFG"
+	procd_set_param env GOMEMLIMIT=64MiB
 	procd_set_param respawn 3600 5 5
 	procd_set_param limits nofile="65535 65535"
 	procd_set_param stdout 1
@@ -104,7 +143,10 @@ start_service() {
 	config_get enabled main enabled "0"
 	config_get YAMABIKO_BIN main binary "/usr/bin/yamabiko"
 
-	[ "$enabled" = "1" ] || return 0
+	if [ "$enabled" != "1" ]; then
+		remove_watchdog_cron
+		return 0
+	fi
 	[ -x "$YAMABIKO_BIN" ] || return 1
 
 	rm -rf "$CONF_DIR"
@@ -113,6 +155,11 @@ start_service() {
 
 	config_foreach start_instance instance
 	start_mesh
+	setup_watchdog_cron
+}
+
+stop_service() {
+	remove_watchdog_cron
 }
 
 reload_service() {
