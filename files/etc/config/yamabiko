@@ -10,7 +10,6 @@ config mesh 'mesh'
 
 config gateway 'gateway'
 	option enabled '0'
-	option reuse_instances '1'
 	option active ''
 	option tun_addr '10.9.0.2/24'
 	option domestic 'cn'

@@ -189,14 +189,13 @@ start_instance() {
 }
 
 start_gateway() {
-	local gen reuse_instances active tun_addr domestic ipv6 dns domestic_dns auto_probe direct_cidrs open_fw
+	local gen active tun_addr domestic ipv6 dns domestic_dns auto_probe direct_cidrs open_fw
 	local paths transport fec obfs streams_udp look look_name max_rate conn_window
 	local men find_opt
 
 	config_get gen gateway enabled "0"
 	[ "$gen" = "1" ] || return 1
 
-	config_get reuse_instances gateway reuse_instances "1"
 	config_get active gateway active ""
 	config_get tun_addr gateway tun_addr "10.9.0.2/24"
 	config_get domestic gateway domestic "cn"
@@ -252,9 +251,6 @@ start_gateway() {
 	}
 
 	config_foreach _add_gw_node gw_node
-	if [ "$reuse_instances" = "1" ]; then
-		config_foreach _add_gw_node instance
-	fi
 
 	[ "$GW_NODE_COUNT" -gt 0 ] || return 1
 

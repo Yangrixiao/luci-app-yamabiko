@@ -35,20 +35,15 @@ function formatMem(kb) {
 function collectAvailableNodeNames() {
 	var seen = {};
 	var names = [];
-	var add = function(list) {
-		for (var i = 0; i < list.length; i++) {
-			var s = list[i];
-			if (s.enabled === '0') continue;
-			var n = (s.name || s['.name'] || '').trim();
-			if (n && !seen[n]) {
-				seen[n] = true;
-				names.push(n);
-			}
+	var list = uci.sections('yamabiko', 'gw_node');
+	for (var i = 0; i < list.length; i++) {
+		var s = list[i];
+		if (s.enabled === '0') continue;
+		var n = (s.name || s['.name'] || '').trim();
+		if (n && !seen[n]) {
+			seen[n] = true;
+			names.push(n);
 		}
-	};
-	add(uci.sections('yamabiko', 'gw_node'));
-	if (uci.get('yamabiko', 'gateway', 'reuse_instances') !== '0') {
-		add(uci.sections('yamabiko', 'instance'));
 	}
 	return names;
 }
@@ -285,7 +280,6 @@ return view.extend({
 		if (!uci.get('yamabiko', 'gateway')) {
 			uci.add('yamabiko', 'gateway', 'gateway');
 			uci.set('yamabiko', 'gateway', 'enabled', '0');
-			uci.set('yamabiko', 'gateway', 'reuse_instances', '1');
 			uci.set('yamabiko', 'gateway', 'tun_addr', '10.9.0.2/24');
 			uci.set('yamabiko', 'gateway', 'domestic', 'cn');
 			uci.set('yamabiko', 'gateway', 'ipv6', 'block');
@@ -301,28 +295,23 @@ return view.extend({
 
 		var nodeNames = collectAvailableNodeNames();
 
-		var m = new form.Map('yamabiko', '单实例 TUN 网关 + 国内外分流（可选）',
-			'直接由 yamabiko 接管路由器全局 TUN 流量，支持多节点独立密码（可复用「隧道实例」或粘贴 tsubasa:// 链接导入）、内置国内外自动分流、自定义规则与多通道并行分流（lanes）。⚠️ 若你已在路由器上使用 honk / dae / mihomo 等透明代理，请保持此处关闭！');
+		var m = new form.Map('yamabiko', '单实例 TUN 网关 + 分流（可选）',
+			'直接由 yamabiko 接管路由器全局 TUN 流量，内置默认国内外分流底盘，并支持在此基础上做自定义例外覆盖与多通道（lanes）分流。⚠️ 若你已在路由器上使用 honk / dae / mihomo 等透明代理，请保持此处关闭！');
 
 		var s, o;
 
 		s = m.section(form.NamedSection, 'gateway', 'gateway', 'TUN 网关基础设置');
 		s.addremove = false;
 		s.anonymous = false;
-		s.tab('basic', '基本与分流');
+		s.tab('basic', '基本与默认分流');
 		s.tab('transport', '传输与高级');
 
 		o = s.taboption('basic', form.Flag, 'enabled', '启用单实例 TUN 网关');
 		o.rmempty = false;
 		o.default = '0';
 
-		o = s.taboption('basic', form.Flag, 'reuse_instances', '自动复用「隧道实例」中的已启用节点');
-		o.rmempty = false;
-		o.default = '1';
-		o.description = '开启后自动把「隧道实例」标签页的节点作为 tsubasa:// 加入 TUN 节点池，无需重复填写密码与地址。';
-
 		o = s.taboption('basic', form.Value, 'active', '默认主出口节点 (active)');
-		o.placeholder = '留空则自动选择首个可用节点';
+		o.placeholder = '留空则自动选择下方列表中的首个可用节点';
 		o.rmempty = true;
 		for (var i = 0; i < nodeNames.length; i++) {
 			o.value(nodeNames[i], nodeNames[i]);
@@ -332,10 +321,11 @@ return view.extend({
 		o.default = '10.9.0.2/24';
 		o.rmempty = false;
 
-		o = s.taboption('basic', form.ListValue, 'domestic', '国内外分流 (route.domestic)');
-		o.value('cn', '中国大陆直连分流（cn，推荐）');
-		o.value('', '全局代理（不分流）');
+		o = s.taboption('basic', form.ListValue, 'domestic', '默认分流模式（底盘）');
+		o.value('cn', '中国大陆直连 + 其余代理（cn，推荐）');
+		o.value('', '全局代理（所有流量走隧道）');
 		o.default = 'cn';
+		o.description = '决定整体默认走向（内置大陆 IP 段库）；如需对个别域名/IP 做例外覆盖、拦截或指定通道，请在下方「自定义覆盖 / 通道分流规则」添加。';
 
 		o = s.taboption('basic', form.Flag, 'auto_probe', '未命中规则的域名自动探测分流 (names.auto)');
 		o.default = '1';
@@ -406,8 +396,8 @@ return view.extend({
 		o.rmempty = true;
 
 		// ── TUN Nodes (editable, link-importable) ──
-		s = m.section(form.GridSection, 'gw_node', 'TUN 节点列表（支持 tsubasa:// 链接导入与独立修改）',
-			'若已勾选上方「自动复用隧道实例」，此处可留空或仅补充额外节点；同名节点优先使用此处配置。');
+		s = m.section(form.GridSection, 'gw_node', 'TUN 节点列表（所见即所得）',
+			'TUN 网关仅使用此列表中的已启用节点；可通过上方快捷按钮粘贴 tsubasa:// 链接导入，或从「隧道实例」一键导入后独立修改与保存。');
 		s.addremove = true;
 		s.anonymous = true;
 		s.sortable = true;
@@ -459,8 +449,8 @@ return view.extend({
 		}
 
 		// ── Custom Route Rules ──
-		s = m.section(form.GridSection, 'gw_rule', '自定义分流规则 (route.rules)',
-			'遵循 yamabiko 官方规则语法（越精确的规则优先级越高：domain > 最长 suffix > keyword）。支持外部规则集 URL（兼容常见文本域名/IP 列表）。');
+		s = m.section(form.GridSection, 'gw_rule', '自定义覆盖 / 通道分流规则 (route.rules)',
+			'在上方「默认分流模式」底盘之上生效：用于例外修正（强制直连/代理）、广告拦截（block）或分流至指定通道（lanes）。优先级：domain > 最长 suffix > keyword；支持外部规则集 URL。');
 		s.addremove = true;
 		s.anonymous = true;
 		s.sortable = true;
@@ -514,7 +504,7 @@ return view.extend({
 			E('button', {
 				'class': 'btn cbi-button',
 				'click': ui.createHandlerFn(this, importFromSocksInstances)
-			}, '从「隧道实例」复制节点'),
+			}, '从「隧道实例」导入节点'),
 			E('button', {
 				'class': 'btn cbi-button',
 				'click': ui.createHandlerFn(this, openImportRulesModal)
