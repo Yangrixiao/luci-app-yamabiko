@@ -311,7 +311,7 @@ return view.extend({
 		o.rmempty = false;
 		o.default = '0';
 
-		o = s.taboption('basic', form.Value, 'active', '默认主出口节点 (active)');
+		o = s.taboption('basic', form.Value, 'active', '默认主出口节点');
 		o.placeholder = '留空则自动选择下方列表中的首个可用节点';
 		o.rmempty = true;
 		for (var i = 0; i < nodeNames.length; i++) {
@@ -322,31 +322,31 @@ return view.extend({
 		o.default = '10.9.0.2/24';
 		o.rmempty = false;
 
-		o = s.taboption('basic', form.ListValue, 'domestic', '默认分流模式（底盘）');
+		o = s.taboption('basic', form.ListValue, 'domestic', '默认分流模式');
 		o.value('cn', '中国大陆直连 + 其余代理（cn，推荐）');
 		o.value('', '全局代理（所有流量走隧道）');
 		o.default = 'cn';
 		o.description = '决定整体默认走向（内置大陆 IP 段库）；如需对个别域名/IP 做例外覆盖、拦截或指定通道，请在下方「分流规则」添加。';
 
-		o = s.taboption('basic', form.Flag, 'auto_probe', '未命中规则的域名自动探测分流 (names.auto)');
+		o = s.taboption('basic', form.Flag, 'auto_probe', '未命中规则的域名自动探测分流');
 		o.default = '1';
 		o.rmempty = false;
 
-		o = s.taboption('basic', form.ListValue, 'ipv6', 'IPv6 策略 (route.ipv6)');
+		o = s.taboption('basic', form.ListValue, 'ipv6', 'IPv6 策略');
 		o.value('block', '阻止泄露（推荐，回落 IPv4）');
 		o.value('direct', '直连物理口');
 		o.value('tunnel', '走隧道（需在 tun_addr 配置 IPv6）');
 		o.default = 'block';
 
-		o = s.taboption('basic', form.Value, 'dns', '境外 DNS（逗号分隔）');
+		o = s.taboption('basic', form.Value, 'dns', '境外 DNS');
 		o.default = '1.1.1.1,8.8.8.8';
 		o.rmempty = true;
 
-		o = s.taboption('basic', form.Value, 'domestic_dns', '国内直连 DNS（逗号分隔）');
+		o = s.taboption('basic', form.Value, 'domestic_dns', '国内直连 DNS');
 		o.default = '223.5.5.5,119.29.29.29';
 		o.rmempty = true;
 
-		o = s.taboption('basic', form.Value, 'direct', '额外直连网段 (route.direct)');
+		o = s.taboption('basic', form.Value, 'direct', '额外直连网段');
 		o.placeholder = '如: 192.168.0.0/16,10.0.0.0/8';
 		o.rmempty = true;
 

@@ -529,7 +529,7 @@ return view.extend({
 		o.rmempty = false;
 		o.description = '仅用于创建 Mesh 本地 TUN 接口，请避免与局域网或现有隧道网段冲突。';
 
-		o = s.option(form.Flag, 'find', '启用 NAT 穿透发现 (find)');
+		o = s.option(form.Flag, 'find', '启用 NAT 穿透发现');
 		o.default = '1';
 		o.rmempty = false;
 
