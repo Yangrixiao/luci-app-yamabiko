@@ -207,8 +207,6 @@ function renderHeader(st, nodeNames, onRestart) {
 	var badges = [];
 	if (!st.binary_ok) {
 		badges.push(renderBadge('未找到 yamabiko 二进制', '#d32f2f'));
-	} else if (!st.main_enabled) {
-		badges.push(renderBadge('总服务已停用（请前往「概览与全局」开启）', '#d32f2f'));
 	} else if (!st.gateway_enabled) {
 		badges.push(renderBadge('TUN 网关模块已关闭', '#607d8b'));
 	} else if (st.running) {

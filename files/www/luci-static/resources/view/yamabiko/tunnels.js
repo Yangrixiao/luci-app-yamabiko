@@ -54,9 +54,7 @@ function renderStatusHeader(statusData) {
 	var enabled = statusData.enabled_count || 0;
 	var badges = [];
 
-	if (!statusData.enabled) {
-		badges.push(renderBadge('总服务已停用（请前往「概览与全局」开启）', '#d32f2f'));
-	} else if (!statusData.tunnels_enabled) {
+	if (!statusData.tunnels_enabled) {
 		badges.push(renderBadge('隧道实例模块已关闭', '#757575'));
 	} else if (running > 0) {
 		badges.push(renderBadge('运行中 (' + running + '/' + enabled + ')', '#2e7d32'));

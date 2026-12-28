@@ -83,9 +83,8 @@ check_instance() {
 }
 
 config_load yamabiko
-config_get main_en main enabled "0"
 config_get tunnels_en main tunnels_enabled "1"
-[ "$main_en" = "1" ] && [ "$tunnels_en" = "1" ] || exit 0
+[ "$tunnels_en" = "1" ] || exit 0
 
 config_foreach check_instance instance
 

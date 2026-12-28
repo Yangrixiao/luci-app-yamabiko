@@ -102,8 +102,6 @@ function renderHeader(data, onRefresh, onRestart) {
 
 	if (!data.binary_ok) {
 		badges.push(renderBadge('未找到 yamabiko 二进制', '#d32f2f'));
-	} else if (!data.main_enabled) {
-		badges.push(renderBadge('总服务已停用（请前往「概览与全局」开启）', '#d32f2f'));
 	} else if (!data.mesh_enabled) {
 		badges.push(renderBadge('Mesh 组网模块已关闭', '#757575'));
 	} else if (data.running && data.sock_ready) {

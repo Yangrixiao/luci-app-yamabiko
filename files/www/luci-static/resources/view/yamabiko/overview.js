@@ -111,7 +111,6 @@ function renderOverviewCard(st, gw, ms, onRestart) {
 		topBadges.push(renderBadge('未找到 yamabiko 二进制', '#d32f2f'));
 	} else {
 		topBadges.push(renderBadge('核心 v' + (st.version || '未知'), '#37474f'));
-		topBadges.push(renderBadge(st.enabled ? '总服务: 已启用' : '总服务: 已停用', st.enabled ? '#2e7d32' : '#9e9e9e'));
 	}
 
 	// Calculate total memory without double-counting shared TUN/Mesh process
@@ -121,7 +120,7 @@ function renderOverviewCard(st, gw, ms, onRestart) {
 
 	// 3 submodule status cards
 	var subBadges = [];
-	if (!st.enabled || !st.tunnels_enabled) {
+	if (!st.tunnels_enabled) {
 		subBadges.push(renderBadge('隧道实例: 已关闭', '#757575'));
 	} else if ((st.running_count || 0) > 0) {
 		subBadges.push(renderBadge('隧道实例: 运行中 (' + st.running_count + '/' + (st.enabled_count || 0) + ')', '#2e7d32'));
@@ -129,7 +128,7 @@ function renderOverviewCard(st, gw, ms, onRestart) {
 		subBadges.push(renderBadge('隧道实例: 未运行 (0/' + (st.enabled_count || 0) + ')', '#ed6c02'));
 	}
 
-	if (!st.enabled || !gw.gateway_enabled) {
+	if (!gw.gateway_enabled) {
 		subBadges.push(renderBadge('TUN 网关: 已关闭', '#757575'));
 	} else if (gw.running) {
 		var exitName = (gw.detail && gw.detail.active) ? (' · ' + gw.detail.active) : '';
@@ -138,7 +137,7 @@ function renderOverviewCard(st, gw, ms, onRestart) {
 		subBadges.push(renderBadge('TUN 网关: 未运行', '#d32f2f'));
 	}
 
-	if (!st.enabled || !ms.mesh_enabled) {
+	if (!ms.mesh_enabled) {
 		subBadges.push(renderBadge('Mesh 组网: 已关闭', '#757575'));
 	} else if (ms.running && ms.mesh && ms.mesh.state === 'in') {
 		var cnt = Array.isArray(ms.mesh.nodes) ? ms.mesh.nodes.length : 0;
@@ -198,7 +197,7 @@ return view.extend({
 		var ms = data[3] || {};
 
 		var m = new form.Map('yamabiko', 'Yamabiko 概览与全局设置',
-			'在此统一控制服务总开关、核心升级与内网 IP 访问控制。「隧道实例」「TUN 网关」「Mesh 组网」三个子模块各自拥有独立开关，可任选单个启用或自由组合。');
+			'在此查看核心版本、在线更新与内网 IP 访问控制。「隧道实例」「TUN 网关」「Mesh 组网」三个子模块各自独立启停，互不依赖。');
 
 		var s = m.section(form.NamedSection, 'main', 'global', '全局配置');
 		s.addremove = false;
@@ -208,11 +207,6 @@ return view.extend({
 		s.tab('acl', '内网 IP 控制');
 
 		var o;
-		o = s.taboption('general', form.Flag, 'enabled', '启用 Yamabiko 服务（总开关）');
-		o.rmempty = false;
-		o.default = '1';
-		o.description = '关闭总开关将停止全部子模块（隧道实例、TUN 网关、Mesh 组网）。';
-
 		o = s.taboption('general', form.Value, 'binary', '核心二进制路径');
 		o.default = '/usr/bin/yamabiko';
 		o.placeholder = '/usr/bin/yamabiko';
