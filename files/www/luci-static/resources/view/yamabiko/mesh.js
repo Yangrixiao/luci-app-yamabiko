@@ -254,10 +254,30 @@ function openEditNodeModal(node, onReload) {
 		'placeholder': '如: 10.0.0.0/24（多个用逗号分隔，留空清除）',
 		'style': 'width:100%;margin-bottom:10px;box-sizing:border-box;'
 	});
+
+	var allRights = [
+		[ 'open',   'open（访问其他节点及局域网子网）' ],
+		[ 'leave',  'leave（使用出口节点上网）' ],
+		[ 'relay',  'relay（中继转发）' ],
+		[ 'exit',   'exit（提供外网出口）' ],
+		[ 'manage', 'manage（远端管理）' ],
+		[ 'admit',  'admit（成员审批）' ]
+	];
+	var curCan = Array.isArray(node.can) ? node.can : [];
+	var rightChecks = {};
+	var rightBox = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:8px 14px;margin-bottom:10px;' },
+		allRights.map(function(item) {
+			var cb = E('input', { 'type': 'checkbox', 'style': 'margin-right:4px;' });
+			if (curCan.indexOf(item[0]) !== -1) cb.checked = true;
+			rightChecks[item[0]] = cb;
+			return E('label', { 'style': 'display:inline-flex;align-items:center;font-size:12px;cursor:pointer;' }, [ cb, item[1] ]);
+		})
+	);
+
 	var keyInput = E('input', {
 		'type': 'password',
 		'class': 'cbi-input-text',
-		'placeholder': 'Owner Key（仅修改更高权限节点时需要）',
+		'placeholder': 'Owner Key（修改比本机更早入网或更高权限节点时必填）',
 		'style': 'width:100%;margin-bottom:10px;box-sizing:border-box;'
 	});
 
@@ -265,6 +285,8 @@ function openEditNodeModal(node, onReload) {
 		E('div', {}, [
 			E('label', { 'style': 'display:block;font-weight:600;margin-bottom:4px;' }, '节点名称'),
 			nameInput,
+			E('label', { 'style': 'display:block;font-weight:600;margin-bottom:4px;' }, '节点权限 (can)'),
+			rightBox,
 			E('label', { 'style': 'display:block;font-weight:600;margin-bottom:4px;' }, '宣告子网 (behind)'),
 			behindInput,
 			E('label', { 'style': 'display:block;font-weight:600;margin-bottom:4px;' }, 'Owner Key（可选）'),
@@ -281,10 +303,16 @@ function openEditNodeModal(node, onReload) {
 				'click': function() {
 					var behindRaw = (behindInput.value || '').trim();
 					var behindArr = behindRaw ? behindRaw.split(',').map(function(s) { return s.trim(); }).filter(Boolean) : [];
+					var newCan = [];
+					for (var r = 0; r < allRights.length; r++) {
+						var rk = allRights[r][0];
+						if (rightChecks[rk] && rightChecks[rk].checked) newCan.push(rk);
+					}
 					var ask = {
 						Do: 'change',
 						Who: node.id,
 						Name: (nameInput.value || '').trim(),
+						Can: newCan,
 						Behind: behindArr
 					};
 					var k = (keyInput.value || '').trim();
@@ -527,6 +555,18 @@ return view.extend({
 		o = s.option(form.Flag, 'find', '启用 NAT 穿透发现');
 		o.default = '1';
 		o.rmempty = false;
+
+		o = s.option(form.Flag, 'lan_forward', '允许 Mesh 节点访问路由器局域网');
+		o.default = '0';
+		o.rmempty = false;
+		o.depends('enabled', '1');
+		o.description = '开启后自动在防火墙放行 yamabiko0 ↔ 局域网转发与源地址伪装（MASQUERADE）。还需在下方「全网节点」点击本机「编辑」填入宣告子网（如 10.0.0.0/24），并给需要访问内网的 VPS 勾选 open 权限。';
+
+		o = s.option(form.Value, 'lan_ifname', '局域网接口名');
+		o.default = 'br-lan';
+		o.placeholder = 'br-lan';
+		o.rmempty = false;
+		o.depends('lan_forward', '1');
 
 		var doRestart = function() {
 			return callRestartRender().then(function() {
