@@ -44,6 +44,7 @@ function getDown(fl) {
 }
 
 function getExit(fl) {
+	if (fl.refused) return 'blocked';
 	return fl.exit || fl.on || fl.way || (fl.counted === false ? 'direct' : '');
 }
 
@@ -80,6 +81,11 @@ return view.extend({
 		var exitFilter = E('select', { 'class': 'cbi-input-select', 'style': 'width:150px;' }, [
 			E('option', { 'value': 'all' }, '全部出口')
 		]);
+		var hideBlockedCb = E('input', { 'type': 'checkbox', 'checked': 'checked', 'style': 'vertical-align:middle;margin-right:4px;' });
+		var hideBlockedLabel = E('label', { 'style': 'font-size:12px;cursor:pointer;white-space:nowrap;user-select:none;' }, [
+			hideBlockedCb,
+			'隐藏已拦截'
+		]);
 		var pauseBtn = E('button', { 'class': 'btn cbi-button' }, '暂停刷新');
 		var refreshBtn = E('button', { 'class': 'btn cbi-button cbi-button-action' }, '立即刷新');
 		var tbody = E('tbody', {});
@@ -89,12 +95,15 @@ return view.extend({
 			if (latestErr) {
 				summaryEl.appendChild(renderBadge(latestErr, '#d32f2f'));
 			} else {
-				var totalUp = 0, totalDown = 0;
+				var totalUp = 0, totalDown = 0, activeCnt = 0, blockedCnt = 0;
 				for (var a = 0; a < latestFlows.length; a++) {
 					totalUp += getUp(latestFlows[a]);
 					totalDown += getDown(latestFlows[a]);
+					if (latestFlows[a].refused) blockedCnt++;
+					else activeCnt++;
 				}
-				summaryEl.appendChild(renderBadge('活跃连接: ' + latestFlows.length, '#2e7d32'));
+				summaryEl.appendChild(renderBadge('活跃连接: ' + activeCnt, '#2e7d32'));
+				if (blockedCnt > 0) summaryEl.appendChild(renderBadge('已拦截: ' + blockedCnt, '#c62828'));
 				summaryEl.appendChild(renderBadge('上行: ' + fmtBytes(totalUp), '#1565c0'));
 				summaryEl.appendChild(renderBadge('下行: ' + fmtBytes(totalDown), '#00695c'));
 			}
@@ -113,16 +122,19 @@ return view.extend({
 			while (exitFilter.firstChild) exitFilter.removeChild(exitFilter.firstChild);
 			exitFilter.appendChild(E('option', { 'value': 'all' }, '全部出口 (' + latestFlows.length + ')'));
 			for (var k = 0; k < exOpts.length; k++) {
-				var opt = E('option', { 'value': exOpts[k] }, exOpts[k] === 'direct' ? '直连 (direct)' : exOpts[k]);
+				var exLabel = exOpts[k] === 'direct' ? '直连 (direct)' : (exOpts[k] === 'blocked' ? '已拦截 (block)' : exOpts[k]);
+				var opt = E('option', { 'value': exOpts[k] }, exLabel);
 				if (exOpts[k] === curSel) opt.selected = true;
 				exitFilter.appendChild(opt);
 			}
 
 			var q = (searchInput.value || '').trim().toLowerCase();
 			var fExit = exitFilter.value || 'all';
+			var hideBlocked = !!hideBlockedCb.checked && fExit !== 'blocked';
 			var filtered = [];
 			for (var i = 0; i < latestFlows.length; i++) {
 				var fl = latestFlows[i];
+				if (hideBlocked && fl.refused) continue;
 				var ex = getExit(fl) || '-';
 				if (fExit !== 'all' && ex !== fExit) continue;
 				var name = fl.name || '';
@@ -167,10 +179,13 @@ return view.extend({
 					targetNodes.push(E('div', {}, item.name || item.addr || '-'));
 				}
 
-				var exitCell = [
-					renderBadge(item.ex === 'direct' ? '直连' : item.ex, item.ex === 'direct' ? '#607d8b' : '#1565c0')
-				];
+				var exBadgeText = item.ex === 'direct' ? '直连' : (item.ex === 'blocked' ? '已拦截' : item.ex);
+				var exBadgeBg = item.ex === 'direct' ? '#607d8b' : (item.ex === 'blocked' ? '#c62828' : '#1565c0');
+				var exitCell = [ renderBadge(exBadgeText, exBadgeBg) ];
 				if (item.lane) exitCell.push(renderBadge(item.lane, '#00695c'));
+				if (item.fl.by && item.fl.refused) {
+					exitCell.push(E('div', { 'style': 'font-size:11px;opacity:0.65;margin-top:2px;font-family:monospace;' }, item.fl.by));
+				}
 
 				rows.push(E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td' }, [ renderBadge(item.proto, item.proto === 'UDP' ? '#6a1b9a' : '#455a64') ]),
@@ -212,6 +227,7 @@ return view.extend({
 
 		searchInput.addEventListener('input', renderTable);
 		exitFilter.addEventListener('change', renderTable);
+		hideBlockedCb.addEventListener('change', renderTable);
 		refreshBtn.addEventListener('click', fetchNow);
 		pauseBtn.addEventListener('click', function() {
 			paused = !paused;
@@ -235,6 +251,7 @@ return view.extend({
 					E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;' }, [
 						searchInput,
 						exitFilter,
+						hideBlockedLabel,
 						pauseBtn,
 						refreshBtn
 					])
