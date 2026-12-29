@@ -647,6 +647,10 @@ start_adapter() {
 		render
 	elif [ "$gw_en" != "1" ] && grep -qE '^\[gateway\]' "$cfg_path" 2>/dev/null; then
 		render
+	elif [ "$mesh_en" = "1" ] && ! grep -qE '^\[mesh\]' "$cfg_path" 2>/dev/null; then
+		render
+	elif [ "$mesh_en" != "1" ] && grep -qE '^\[mesh\]' "$cfg_path" 2>/dev/null; then
+		render
 	fi
 	[ -s "$cfg_path" ] || return 1
 
