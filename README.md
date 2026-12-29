@@ -24,7 +24,7 @@
   - `curl`、`ca-bundle`：在线检查/更新核心与 Mesh 本地控制接口通信
   - `kmod-tun`、`ip-full`、`nftables-json`：TUN 网关虚拟网卡、策略路由、纯 `nftables` 防火墙转发/NAT/MSS 钳制与内网黑白名单
 - **可选依赖**：
-  - `iptables-nft` + `kmod-ipt-conntrack` + `kmod-ipt-nat`：仅在希望由 `yamabiko` 原生 `[gateway]` 管理防火墙时需要；未安装或模块不全时，插件会自动回落使用纯 `nftables` 接管，不影响 TUN 网关运行。
+  - `yamabiko v313.43+` 已原生支持 OpenWrt `fw4` / `nftables` 透明网关（完整保留 `dnsmasq` 内网解析与入站端口转发），**无需安装 `iptables-nft`**；仅旧版核心（`< v313.43`）需要由插件纯 `nftables` 规则代管。
 - **固件升级保留**：插件自带 `/lib/upgrade/keep.d/luci-app-yamabiko`，刷机保留配置时会自动保留 `/etc/yamabiko`（含 `config.toml` 与 Mesh 密钥）。
 
 ## 安装方式
