@@ -409,7 +409,7 @@ function renderMeshDashboard(mesh, onReload) {
 									setTimeout(onReload, 1000);
 								} else {
 									var errMsg = (res && res.error) || '未知错误';
-									if (!keyStr && /before it|owner|key|admit/i.test(errMsg)) {
+									if (!keyStr && /before (it|this)|not its to change|owner|key|admit/i.test(errMsg)) {
 										var keyPrompt = E('input', {
 											'type': 'password',
 											'class': 'cbi-input-text',
