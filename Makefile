@@ -1,18 +1,37 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-yamabiko
-PKG_VERSION:=1.7.0
+PKG_VERSION:=1.7.1
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=Yangrixiao
 
-LUCI_TITLE:=LuCI support for Yamabiko (tsubasa client)
-LUCI_DESCRIPTION:=LuCI management UI for yamabiko (tsubasa): multi-instance SOCKS5, optional TUN gateway with split routing, Mesh networking, core updater and live logs
-LUCI_DEPENDS:=+luci-base +curl +ca-bundle +kmod-tun +ip-full +nftables-json
-LUCI_PKGARCH:=all
+include $(INCLUDE_DIR)/package.mk
+
+define Package/$(PKG_NAME)
+  SECTION:=luci
+  CATEGORY:=LuCI
+  SUBMENU:=3. Applications
+  TITLE:=LuCI support for Yamabiko (tsubasa client)
+  PKGARCH:=all
+  DEPENDS:=+luci-base +curl +ca-bundle +kmod-tun +ip-full +nftables-json
+endef
+
+define Package/$(PKG_NAME)/description
+  LuCI management UI for yamabiko (tsubasa): multi-instance SOCKS5, optional TUN gateway with split routing, Mesh networking, core updater and live logs
+endef
 
 define Package/$(PKG_NAME)/conffiles
 /etc/config/yamabiko
+endef
+
+define Build/Prepare
+endef
+
+define Build/Configure
+endef
+
+define Build/Compile
 endef
 
 define Package/$(PKG_NAME)/install
@@ -53,6 +72,4 @@ define Package/$(PKG_NAME)/prerm
 exit 0
 endef
 
-include $(TOPDIR)/feeds/luci/luci.mk
-
-# call BuildPackage - OpenWrt buildroot signature
+$(eval $(call BuildPackage,$(PKG_NAME)))
