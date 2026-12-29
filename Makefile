@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-yamabiko
-PKG_VERSION:=1.7.1
+PKG_VERSION:=1.7.2
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
 PKG_MAINTAINER:=Yangrixiao
@@ -35,7 +35,7 @@ define Build/Compile
 endef
 
 define Package/$(PKG_NAME)/install
-	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/init.d $(1)/lib/upgrade/keep.d \
+	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/init.d $(1)/etc/uci-defaults $(1)/lib/upgrade/keep.d \
 		$(1)/usr/bin $(1)/usr/libexec/rpcd \
 		$(1)/usr/share/luci/menu.d $(1)/usr/share/rpcd/acl.d \
 		$(1)/www/luci-static/resources/view/yamabiko
@@ -43,6 +43,7 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_CONF) ./files/etc/config/yamabiko $(1)/etc/config/yamabiko
 	chmod 0600 $(1)/etc/config/yamabiko
 	$(INSTALL_BIN) ./files/etc/init.d/yamabiko $(1)/etc/init.d/yamabiko
+	$(INSTALL_BIN) ./files/etc/uci-defaults/40_luci-yamabiko $(1)/etc/uci-defaults/40_luci-yamabiko
 	$(INSTALL_DATA) ./files/lib/upgrade/keep.d/luci-app-yamabiko $(1)/lib/upgrade/keep.d/luci-app-yamabiko
 	$(INSTALL_BIN) ./files/usr/bin/yamabiko-watchdog $(1)/usr/bin/yamabiko-watchdog
 	$(INSTALL_BIN) ./files/usr/libexec/yamabiko-update $(1)/usr/libexec/yamabiko-update

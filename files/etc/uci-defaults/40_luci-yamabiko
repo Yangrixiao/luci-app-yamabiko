@@ -1,0 +1,18 @@
+#!/bin/sh
+
+chmod 600 /etc/config/yamabiko 2>/dev/null || true
+
+if [ -f /etc/config/ucitrack ]; then
+	uci -q batch <<-EOF >/dev/null
+		delete ucitrack.@yamabiko[-1]
+		delete ucitrack.yamabiko
+		set ucitrack.yamabiko='yamabiko'
+		set ucitrack.yamabiko.init='yamabiko'
+		commit ucitrack
+	EOF
+fi
+
+/etc/init.d/yamabiko enable 2>/dev/null || true
+rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache
+
+exit 0
