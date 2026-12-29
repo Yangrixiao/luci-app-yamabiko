@@ -381,9 +381,14 @@ case "$1" in
 				mesh_http_post "/mesh/leave" "$(json_dump)"
 				;;
 			mesh_ask)
-				read -r input
-				json_load "$input"
-				json_get_var payload payload "{}"
+				input="$(cat)"
+				if command -v jsonfilter >/dev/null 2>&1; then
+					payload="$(printf '%s' "$input" | jsonfilter -e '@.payload' 2>/dev/null)"
+				else
+					json_load "$input"
+					json_get_var payload payload "{}"
+				fi
+				[ -n "$payload" ] || payload="{}"
 				mesh_http_post "/mesh" "$payload"
 				;;
 			logs)
