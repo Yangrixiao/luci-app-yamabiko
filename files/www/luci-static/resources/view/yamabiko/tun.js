@@ -281,6 +281,23 @@ return view.extend({
 		o = s.taboption('basic', form.Value, 'active', '默认主出口节点'); o.placeholder = '留空自动选择首个可用节点'; o.rmempty = true;
 		for (var i = 0; i < nodeNames.length; i++) o.value(nodeNames[i], nodeNames[i]);
 		o = s.taboption('basic', form.Value, 'tun_addr', 'TUN 内网地址'); o.default = '10.9.99.2/24'; o.rmempty = false;
+		o = s.taboption('basic', form.Value, 'socks_listen', '附带 SOCKS5 / HTTP 监听');
+		o.value('', '关闭（不监听）');
+		o.value('127.0.0.1:10808', '仅本机 (127.0.0.1:10808)');
+		o.value('0.0.0.0:10808', '局域网共享 (0.0.0.0:10808)');
+		o.placeholder = '留空关闭，或填写 IP:端口（如 0.0.0.0:10808）';
+		o.rmempty = true;
+		o.description = '在 TUN 网关运行的同时额外开启一个 SOCKS5 & HTTP-CONNECT 混合代理端口（写入 socks-listen）。';
+
+		o = s.taboption('basic', form.Value, 'lan', '透明网关服务网段');
+		o.value('', '自动探测所有内网段（默认）');
+		o.value('10.0.0.0/24', '10.0.0.0/24');
+		o.value('192.168.1.0/24', '192.168.1.0/24');
+		o.value('192.168.0.0/24', '192.168.0.0/24');
+		o.placeholder = '留空自动探测，多个网段用逗号分隔（如 10.0.0.0/24）';
+		o.rmempty = true;
+		o.description = '指定写入 [gateway].lan 的局域网 CIDR（避免误把多 WAN 的私网/CGNAT 地址纳入网关）；若在「访问控制」开启白名单则优先使用白名单。';
+
 		o = s.taboption('basic', form.ListValue, 'domestic', '默认分流模式');
 		o.value('cn', '中国大陆直连 + 其余代理（cn，推荐）'); o.value('', '全局代理（所有流量走隧道）'); o.default = 'cn';
 		o = s.taboption('basic', form.Flag, 'auto_probe', '未命中规则的域名自动探测分流'); o.default = '1'; o.rmempty = false;
