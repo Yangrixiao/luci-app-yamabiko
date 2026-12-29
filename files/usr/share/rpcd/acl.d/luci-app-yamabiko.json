@@ -4,7 +4,7 @@
 		"read": {
 			"uci": [ "yamabiko" ],
 			"ubus": {
-				"luci.yamabiko": [ "status", "mesh_status", "gateway_status", "logs", "check_update", "config_read" ]
+				"luci.yamabiko": [ "status", "mesh_status", "gateway_status", "flows", "logs", "check_update", "config_read" ]
 			}
 		},
 		"write": {

@@ -1,0 +1,195 @@
+'use strict';
+'require view';
+'require rpc';
+'require ui';
+
+var callFlows = rpc.declare({
+	object: 'luci.yamabiko',
+	method: 'flows'
+});
+
+function renderBadge(text, bg, fg) {
+	return E('span', {
+		style: 'display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:600;margin-right:6px;background:' + bg + ';color:' + (fg || '#fff') + ';'
+	}, text);
+}
+
+function fmtBytes(n) {
+	n = Number(n || 0);
+	if (n < 1024) return n + ' B';
+	if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+	if (n < 1073741824) return (n / 1048576).toFixed(2) + ' MB';
+	return (n / 1073741824).toFixed(2) + ' GB';
+}
+
+return view.extend({
+	load: function() {
+		return callFlows().catch(function() {
+			return { ok: false, error: '无法连接控制接口' };
+		});
+	},
+
+	render: function(initial) {
+		var timer = null;
+		var paused = false;
+		var latestFlows = (initial && initial.ok && initial.data && Array.isArray(initial.data.flows)) ? initial.data.flows : [];
+		var latestErr = (initial && !initial.ok) ? (initial.error || '未运行') : '';
+
+		var summaryEl = E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;' });
+		var searchInput = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'placeholder': '搜索域名 / 目标 / 节点 / 通道…',
+			'style': 'width:220px;'
+		});
+		var exitFilter = E('select', { 'class': 'cbi-input-select', 'style': 'width:140px;' }, [
+			E('option', { 'value': 'all' }, '全部出口')
+		]);
+		var pauseBtn = E('button', { 'class': 'btn cbi-button' }, '暂停刷新');
+		var refreshBtn = E('button', { 'class': 'btn cbi-button cbi-button-action' }, '立即刷新');
+		var tbody = E('tbody', {});
+
+		function renderTable() {
+			while (summaryEl.firstChild) summaryEl.removeChild(summaryEl.firstChild);
+			if (latestErr) {
+				summaryEl.appendChild(renderBadge(latestErr, '#d32f2f'));
+			} else {
+				var totalUp = 0, totalDown = 0;
+				for (var a = 0; a < latestFlows.length; a++) {
+					totalUp += Number(latestFlows[a].tx_bytes || latestFlows[a].bytes_up || latestFlows[a].sent || 0);
+					totalDown += Number(latestFlows[a].rx_bytes || latestFlows[a].bytes_down || latestFlows[a].received || 0);
+				}
+				summaryEl.appendChild(renderBadge('活跃连接: ' + latestFlows.length, '#2e7d32'));
+				summaryEl.appendChild(renderBadge('上行: ' + fmtBytes(totalUp), '#1565c0'));
+				summaryEl.appendChild(renderBadge('下行: ' + fmtBytes(totalDown), '#00695c'));
+			}
+
+			// Update exit filter options without resetting user choice
+			var curSel = exitFilter.value || 'all';
+			var seenEx = {};
+			var exOpts = [];
+			for (var e = 0; e < latestFlows.length; e++) {
+				var exName = latestFlows[e].exit || latestFlows[e].on || latestFlows[e].way || '';
+				if (exName && !seenEx[exName]) {
+					seenEx[exName] = true;
+					exOpts.push(exName);
+				}
+			}
+			exOpts.sort();
+			while (exitFilter.firstChild) exitFilter.removeChild(exitFilter.firstChild);
+			exitFilter.appendChild(E('option', { 'value': 'all' }, '全部出口 (' + latestFlows.length + ')'));
+			for (var k = 0; k < exOpts.length; k++) {
+				var opt = E('option', { 'value': exOpts[k] }, exOpts[k]);
+				if (exOpts[k] === curSel) opt.selected = true;
+				exitFilter.appendChild(opt);
+			}
+
+			var q = (searchInput.value || '').trim().toLowerCase();
+			var fExit = exitFilter.value || 'all';
+			var rows = [];
+			for (var i = 0; i < latestFlows.length; i++) {
+				var fl = latestFlows[i];
+				var ex = fl.exit || fl.on || fl.way || '-';
+				if (fExit !== 'all' && ex !== fExit) continue;
+				var target = fl.name || fl.dest || fl.remote || '-';
+				var lane = fl.lane || '';
+				var proto = (fl.proto || 'tcp').toUpperCase();
+				if (q) {
+					var hay = (target + ' ' + ex + ' ' + lane + ' ' + proto + ' ' + (fl.src || fl.local || '')).toLowerCase();
+					if (hay.indexOf(q) === -1) continue;
+				}
+				var up = fl.tx_bytes || fl.bytes_up || fl.sent || 0;
+				var down = fl.rx_bytes || fl.bytes_down || fl.received || 0;
+				var exitCell = [ renderBadge(ex, ex === 'direct' ? '#607d8b' : '#1565c0') ];
+				if (lane) exitCell.push(renderBadge(lane, '#00695c'));
+
+				rows.push(E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td' }, [ renderBadge(proto, '#455a64') ]),
+					E('td', { 'class': 'td', 'style': 'font-family:monospace;word-break:break-all;' }, target),
+					E('td', { 'class': 'td', 'style': 'font-family:monospace;font-size:12px;opacity:0.8;' }, fl.src || fl.client || '-'),
+					E('td', { 'class': 'td' }, exitCell),
+					E('td', { 'class': 'td', 'style': 'font-family:monospace;white-space:nowrap;' }, fmtBytes(up)),
+					E('td', { 'class': 'td', 'style': 'font-family:monospace;white-space:nowrap;' }, fmtBytes(down))
+				]));
+				if (rows.length >= 200) break;
+			}
+
+			while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+			if (!rows.length) {
+				tbody.appendChild(E('tr', { 'class': 'tr' }, [
+					E('td', { 'class': 'td', 'colspan': '6', 'style': 'text-align:center;opacity:0.7;padding:20px;' },
+						latestErr ? latestErr : '当前没有匹配的活跃代理连接')
+				]));
+			} else {
+				for (var r = 0; r < rows.length; r++) tbody.appendChild(rows[r]);
+			}
+		}
+
+		function fetchNow() {
+			return callFlows().then(function(res) {
+				if (res && res.ok && res.data && Array.isArray(res.data.flows)) {
+					latestFlows = res.data.flows;
+					latestErr = '';
+				} else {
+					latestFlows = [];
+					latestErr = (res && res.error) || 'TUN 网关未运行';
+				}
+				renderTable();
+			}).catch(function(err) {
+				latestErr = err.message || String(err);
+				renderTable();
+			});
+		}
+
+		searchInput.addEventListener('input', renderTable);
+		exitFilter.addEventListener('change', renderTable);
+		refreshBtn.addEventListener('click', fetchNow);
+		pauseBtn.addEventListener('click', function() {
+			paused = !paused;
+			pauseBtn.textContent = paused ? '继续刷新' : '暂停刷新';
+		});
+
+		renderTable();
+		timer = window.setInterval(function() {
+			if (!paused) fetchNow();
+		}, 3000);
+		window.addEventListener('beforeunload', function() {
+			if (timer) window.clearInterval(timer);
+		});
+
+		return E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, 'Yamabiko 实时连接'),
+			E('div', { 'class': 'cbi-map-descr' }, '实时展示通过 TUN 网关（/flows）的活跃连接、命中出口/通道与上下行流量，每 3 秒自动刷新。'),
+			E('div', { 'class': 'cbi-section', 'style': 'padding:12px 16px;margin-bottom:14px;' }, [
+				E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;' }, [
+					summaryEl,
+					E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;' }, [
+						searchInput,
+						exitFilter,
+						pauseBtn,
+						refreshBtn
+					])
+				])
+			]),
+			E('div', { 'class': 'cbi-section', 'style': 'padding:10px 14px;' }, [
+				E('table', { 'class': 'table cbi-section-table' }, [
+					E('thead', {}, [
+						E('tr', { 'class': 'tr table-titles' }, [
+							E('th', { 'class': 'th' }, '协议'),
+							E('th', { 'class': 'th' }, '目标域名 / 地址'),
+							E('th', { 'class': 'th' }, '来源设备'),
+							E('th', { 'class': 'th' }, '出口 / 通道'),
+							E('th', { 'class': 'th' }, '上行'),
+							E('th', { 'class': 'th' }, '下行')
+						])
+					]),
+					tbody
+				])
+			])
+		]);
+	},
+
+	handleSave: null,
+	handleSaveApply: null,
+	handleReset: null
+});

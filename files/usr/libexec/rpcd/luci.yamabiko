@@ -22,14 +22,19 @@ port_listening() {
 
 get_pid_for_cfg() {
 	local cfg="$1"
-	local p cmd
+	local p cmd argv0
 	for p in /proc/[0-9]*; do
 		[ -r "$p/cmdline" ] || continue
 		cmd="$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)"
-		case "$cmd" in
-			*"yamabiko"*"$cfg"*)
-				echo "${p##*/}"
-				return 0
+		argv0="${cmd%% *}"
+		case "$argv0" in
+			yamabiko|*/yamabiko)
+				case "$cmd" in
+					*"$cfg"*)
+						echo "${p##*/}"
+						return 0
+						;;
+				esac
 				;;
 		esac
 	done
@@ -331,7 +336,7 @@ handle_config_write() {
 
 case "$1" in
 	list)
-		printf '{"status":{},"restart":{},"restart_render":{},"gateway_status":{},"gateway_switch":{"exit":"str","lane":"str"},"mesh_status":{},"mesh_join":{"line":"str","name":"str"},"mesh_new":{"name":"str"},"mesh_leave":{"shared":"str"},"mesh_ask":{"payload":"str"},"logs":{"lines":0},"check_update":{},"do_update":{},"config_read":{},"config_render":{},"config_write":{"content":"str","restart":0}}\n'
+		printf '{"status":{},"restart":{},"restart_render":{},"gateway_status":{},"gateway_switch":{"exit":"str","lane":"str"},"flows":{},"mesh_status":{},"mesh_join":{"line":"str","name":"str"},"mesh_new":{"name":"str"},"mesh_leave":{"shared":"str"},"mesh_ask":{"payload":"str"},"logs":{"lines":0},"check_update":{},"do_update":{},"config_read":{},"config_render":{},"config_write":{"content":"str","restart":0}}\n'
 		;;
 	call)
 		case "$2" in
@@ -351,6 +356,17 @@ case "$1" in
 				;;
 			gateway_status)
 				collect_gateway_status
+				;;
+			flows)
+				if [ -S "$MESH_SOCK" ]; then
+					fresp="$(curl -sS --max-time 4 --unix-socket "$MESH_SOCK" 'http://localhost/flows' 2>/dev/null || true)"
+					case "$fresp" in
+						'{'*) printf '{"ok":true,"data":%s}\n' "$fresp" ;;
+						*) printf '{"ok":false,"error":"无法读取实时连接"}\n' ;;
+					esac
+				else
+					printf '{"ok":false,"error":"TUN 网关未运行或控制套接字未就绪"}\n'
+				fi
 				;;
 			gateway_switch)
 				read -r input

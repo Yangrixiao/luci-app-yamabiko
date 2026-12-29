@@ -305,7 +305,7 @@ return view.extend({
 		o.rmempty = false;
 		o = s.taboption('basic', form.Flag, 'auto_probe', '未命中规则的域名自动探测分流'); o.default = '1'; o.rmempty = false;
 		o = s.taboption('basic', form.ListValue, 'ipv6', 'IPv6 策略');
-		o.value('block', '阻止泄露（推荐，回落 IPv4）'); o.value('direct', '直连物理口'); o.value('tunnel', '走隧道'); o.default = 'block';
+		o.value('block', '阻止泄露（推荐，回落 IPv4）'); o.value('direct', '直连物理口'); o.value('tunnel', '走隧道（需在 TUN 内网地址附带 IPv6，如 10.9.99.2/24,fd09::2/64）'); o.default = 'block';
 		o = s.taboption('basic', form.Value, 'dns', '境外 DNS'); o.default = '1.1.1.1,8.8.8.8'; o.rmempty = true;
 		o = s.taboption('basic', form.Value, 'domestic_dns', '国内直连 DNS'); o.default = '223.5.5.5,119.29.29.29'; o.rmempty = true;
 		o = s.taboption('basic', form.Value, 'direct', '额外直连网段'); o.placeholder = '如: 100.64.0.0/10'; o.rmempty = true;
@@ -426,10 +426,15 @@ return view.extend({
 		o = s.option(form.Value, 'name', '节点名称'); o.placeholder = '如: hk'; o.rmempty = false;
 		o = s.option(form.Value, 'server', '服务端地址:端口'); o.placeholder = '如: hk.example.com:15300'; o.rmempty = false;
 		o = s.option(form.Value, 'password', '预共享密码'); o.password = true; o.modalonly = true; o.rmempty = false;
+		o = s.option(form.Value, 'via', '中转节点 (via)');
+		o.value('', '直连（不中转）');
+		for (var vIdx = 0; vIdx < nodeNames.length; vIdx++) o.value(nodeNames[vIdx], '经由 ' + nodeNames[vIdx] + ' 中转');
+		o.placeholder = '留空直连，或选同网 Mesh 节点中转 (v313.70+)';
+		o.rmempty = true;
 		o = s.option(form.Value, 'query', '链接附加参数'); o.placeholder = '如: look=quic 或 also=...'; o.rmempty = true;
 
 		s = m.section(form.GridSection, 'gw_lane', '分流通道',
-			'将通道名绑定到指定主出口节点，并可多选备用节点（主节点故障/高丢包/高延迟时自动热切换）。');
+			'将通道名绑定到主出口节点，并可多选备用节点（v313.70+ 原生渲染为多节点数组，核心毫秒级自动择优与故障转移）。');
 		s.addremove = true; s.anonymous = true; s.nodescriptions = true;
 		o = s.option(form.Flag, 'enabled', '启用'); o.default = '1'; o.editable = true; o.rmempty = false;
 		o = s.option(form.Value, 'name', '通道名'); o.placeholder = '如: ai / emby'; o.rmempty = false;
@@ -439,8 +444,16 @@ return view.extend({
 		o.rmempty = true;
 		for (var k2 = 0; k2 < nodeNames.length; k2++) o.value(nodeNames[k2], nodeNames[k2]);
 
+		var laneNames = [];
+		var laneSections = uci.sections('yamabiko', 'gw_lane');
+		for (var ls = 0; ls < laneSections.length; ls++) {
+			if (laneSections[ls].enabled === '0') continue;
+			var ln = (laneSections[ls].name || '').trim();
+			if (ln && laneNames.indexOf(ln) === -1) laneNames.push(ln);
+		}
+
 		s = m.section(form.GridSection, 'gw_rule', '分流规则',
-			'在默认分流模式之上生效，优先级：domain > 最长 suffix > keyword；支持外部规则集 URL。');
+			'自上而下匹配，支持 v313.70 全量规则（域名 / geosite / 国家 / 局域网设备 / 端口 / Lua / 外部规则集），动作可直接指向通道名或节点名。');
 		s.addremove = true; s.anonymous = true; s.sortable = true; s.nodescriptions = true;
 		var origRuleAdd = s.renderSectionAdd;
 		s.renderSectionAdd = function(extra_class) {
@@ -450,11 +463,27 @@ return view.extend({
 		};
 		o = s.option(form.Flag, 'enabled', '启用'); o.default = '1'; o.editable = true; o.rmempty = false;
 		o = s.option(form.ListValue, 'kind', '规则类型');
-		o.value('suffix', 'suffix（域名后缀）'); o.value('domain', 'domain（精确域名）'); o.value('keyword', 'keyword（关键字）'); o.value('cidr', 'cidr（IP 网段）'); o.value('list', 'list（外部规则集 URL 或文件）');
+		o.value('suffix',  'suffix（域名后缀）');
+		o.value('domain',  'domain（精确域名）');
+		o.value('keyword', 'keyword（域名关键字）');
+		o.value('geosite', 'geosite（内置分类，如 netflix / openai）');
+		o.value('country', 'country（国家 IP 段，如 cn / jp）');
+		o.value('device',  'device（局域网设备 IP/网段，如 10.0.0.50）');
+		o.value('cidr',    'cidr（目标 IP 网段）');
+		o.value('port',    'port（目标端口，如 22 / 6881-6999）');
+		o.value('tcp',     'tcp（仅 TCP 端口）');
+		o.value('udp',     'udp（仅 UDP 端口，如 443）');
+		o.value('app',     'app（进程名）');
+		o.value('lua',     'lua（Lua 条件表达式）');
+		o.value('list',    'list（外部规则集 URL 或文件）');
 		o.default = 'suffix'; o.rmempty = false;
-		o = s.option(form.Value, 'value', '匹配值'); o.placeholder = '如: openai.com / 10.9.1.1/32 / https://...'; o.rmempty = false;
-		o = s.option(form.Value, 'way', '分流动作 / 通道');
-		o.value('direct', 'direct（直连）'); o.value('proxy', 'proxy（主出口代理）'); o.value('block', 'block（拦截）');
+		o = s.option(form.Value, 'value', '匹配值'); o.placeholder = '如: openai.com / netflix / cn / 10.0.0.50 / 443 / https://...'; o.rmempty = false;
+		o = s.option(form.Value, 'way', '分流动作 / 通道 / 节点');
+		o.value('direct', 'direct（直连）');
+		o.value('proxy',  'proxy（主出口代理）');
+		o.value('block',  'block（拦截）');
+		for (var lni = 0; lni < laneNames.length; lni++) o.value(laneNames[lni], laneNames[lni] + '（分流通道）');
+		for (var nni = 0; nni < nodeNames.length; nni++) o.value(nodeNames[nni], nodeNames[nni] + '（指定节点）');
 		o.default = 'proxy'; o.rmempty = false;
 
 		var self = this;

@@ -89,7 +89,8 @@ EOF
 	fi
 }
 
-yamabiko_native_openwrt_gw() {
+yamabiko_ver_ge() {
+	local req_maj="$1" req_min="$2"
 	local bin="${YAMABIKO_BIN:-/usr/bin/yamabiko}"
 	[ -x "$bin" ] || return 1
 	local ver maj min
@@ -97,9 +98,13 @@ yamabiko_native_openwrt_gw() {
 	[ -n "$ver" ] || return 1
 	maj="${ver%%.*}"
 	min="${ver#*.}"
-	[ "${maj:-0}" -gt 313 ] && return 0
-	[ "${maj:-0}" -eq 313 ] && [ "${min:-0}" -ge 43 ] && return 0
+	[ "${maj:-0}" -gt "$req_maj" ] && return 0
+	[ "${maj:-0}" -eq "$req_maj" ] && [ "${min:-0}" -ge "$req_min" ] && return 0
 	return 1
+}
+
+yamabiko_native_openwrt_gw() {
+	yamabiko_ver_ge 313 43
 }
 
 iptables_gateway_usable() {
@@ -359,7 +364,7 @@ render() {
 	GW_NODES_TOML=""
 	GW_SEEN_NAMES=" "
 	_r_gw_node() {
-		local sec="$1" en name server password query n_look n_look_name n_obfs uri safe
+		local sec="$1" en name server password query n_look n_look_name n_obfs n_via uri safe
 		config_get en "$sec" enabled "1"
 		[ "$en" = "1" ] || return 0
 		config_get name "$sec" name "$sec"
@@ -369,11 +374,19 @@ render() {
 		config_get n_look "$sec" look ""
 		config_get n_look_name "$sec" look_name ""
 		config_get n_obfs "$sec" obfs "1"
+		config_get n_via "$sec" via ""
 		[ -n "$server" ] && [ -n "$password" ] || return 0
 		safe="$(printf '%s' "$name" | tr -cd 'A-Za-z0-9_.-')"
 		[ -n "$safe" ] || safe="$sec"
 		case "$GW_SEEN_NAMES" in *" ${safe} "*) return 0 ;; esac
 		GW_SEEN_NAMES="${GW_SEEN_NAMES}${safe} "
+		if [ -n "$n_via" ] && [ "$n_via" != "$safe" ]; then
+			case "$query" in
+				*via=*) ;;
+				"") query="via=${n_via}" ;;
+				*) query="${query}&via=${n_via}" ;;
+			esac
+		fi
 		uri="$(build_node_uri "$safe" "$server" "$password" "$query" "$n_look" "$n_look_name" "$n_obfs")"
 		GW_NODES_TOML="${GW_NODES_TOML}${pfx}  \"${uri}\",
 "
@@ -395,15 +408,34 @@ render() {
 	config_foreach _r_gw_rule gw_rule
 
 	GW_LANES_LINES=""
+	local lane_multi=0
+	yamabiko_ver_ge 313 70 && lane_multi=1
 	_r_gw_lane() {
-		local sec="$1" en lname lnode
+		local sec="$1" en lname lnode fb_opt fb_list=""
 		config_get en "$sec" enabled "1"
 		[ "$en" = "1" ] || return 0
 		config_get lname "$sec" name ""
 		config_get lnode "$sec" node ""
 		[ -n "$lname" ] && [ -n "$lnode" ] || return 0
-		GW_LANES_LINES="${GW_LANES_LINES}${pfx}${lname} = \"${lnode}\"
+		if [ "$lane_multi" = "1" ]; then
+			config_get fb_opt "$sec" fallback_nodes ""
+			_add_lfb() { [ -n "$1" ] && fb_list="${fb_list:+${fb_list} }$1"; }
+			config_list_foreach "$sec" fallback_nodes _add_lfb
+			[ -z "$fb_list" ] && fb_list="$(printf '%s' "$fb_opt" | tr ',' ' ')"
+		fi
+		if [ -n "$fb_list" ]; then
+			local arr="\"${lnode}\"" seen=" ${lnode} " cand
+			for cand in $fb_list; do
+				case "$seen" in *" ${cand} "*) continue ;; esac
+				seen="${seen}${cand} "
+				arr="${arr}, \"${cand}\""
+			done
+			GW_LANES_LINES="${GW_LANES_LINES}${pfx}${lname} = [${arr}]
 "
+		else
+			GW_LANES_LINES="${GW_LANES_LINES}${pfx}${lname} = \"${lnode}\"
+"
+		fi
 	}
 	config_foreach _r_gw_lane gw_lane
 
@@ -516,7 +548,14 @@ render() {
 		else
 			printf '# domestic = "cn"                  # 已关闭默认分流，全靠下方分流规则\n'
 		fi
-		printf '%sipv6     = "%s"                  # block（防泄露）| direct | tunnel\n' "$pfx" "$ipv6"
+		if [ "$ipv6" = "tunnel" ]; then
+			case "$tun_addr" in
+				*:*) printf '%sipv6     = "tunnel"                # block（防泄露）| direct | tunnel\n' "$pfx" ;;
+				*)   printf '%sipv6     = "block"                 # ipv6=tunnel 需 tun-addr 含 IPv6 地址，已自动回落 block 防 v313.70+ 启动报错\n' "$pfx" ;;
+			esac
+		else
+			printf '%sipv6     = "%s"                  # block（防泄露）| direct | tunnel\n' "$pfx" "$ipv6"
+		fi
 		[ -n "$direct_cidrs" ] && printf '%sdirect   = %s\n' "$pfx" "$(format_toml_array "$direct_cidrs")" || printf '# direct   = ["100.64.0.0/10"]\n'
 		printf '%srefresh  = "24h"                    # 外部规则集自动刷新周期\n' "$pfx"
 		if [ -n "$GW_RULES_TOML" ]; then
