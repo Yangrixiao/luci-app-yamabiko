@@ -617,7 +617,13 @@ start_adapter() {
 	[ -n "$cfg_path" ] || cfg_path="/etc/yamabiko/config.toml"
 	[ "$gw_en" = "1" ] || [ "$mesh_en" = "1" ] || return 1
 
-	[ -s "$cfg_path" ] || render
+	if [ ! -s "$cfg_path" ] || [ /etc/config/yamabiko -nt "$cfg_path" ]; then
+		render
+	elif [ "$gw_en" = "1" ] && grep -qE '^[[:space:]]*nodes[[:space:]]*=[[:space:]]*\[\]' "$cfg_path" 2>/dev/null; then
+		render
+	elif [ "$gw_en" != "1" ] && grep -qE '^\[gateway\]' "$cfg_path" 2>/dev/null; then
+		render
+	fi
 	[ -s "$cfg_path" ] || return 1
 
 	chmod 600 "$cfg_path"
