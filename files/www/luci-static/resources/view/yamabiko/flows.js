@@ -22,6 +22,41 @@ function fmtBytes(n) {
 	return (n / 1073741824).toFixed(2) + ' GB';
 }
 
+function fmtDuration(ms) {
+	ms = Number(ms || 0);
+	if (ms <= 0) return '-';
+	var s = Math.floor(ms / 1000);
+	if (s < 60) return s + 's';
+	var m = Math.floor(s / 60);
+	s = s % 60;
+	if (m < 60) return m + 'm ' + s + 's';
+	var h = Math.floor(m / 60);
+	m = m % 60;
+	return h + 'h ' + m + 'm';
+}
+
+function getUp(fl) {
+	return Number(fl.up != null ? fl.up : (fl.tx_bytes || fl.bytes_up || fl.sent || 0));
+}
+
+function getDown(fl) {
+	return Number(fl.down != null ? fl.down : (fl.rx_bytes || fl.bytes_down || fl.received || 0));
+}
+
+function getExit(fl) {
+	return fl.exit || fl.on || fl.way || (fl.counted === false ? 'direct' : '');
+}
+
+function getSource(fl) {
+	var parts = [];
+	var dev = fl.device || fl.src || fl.client || '';
+	if (dev) parts.push(dev);
+	if (fl.app) {
+		parts.push(fl.pid ? (fl.app + ' (' + fl.pid + ')') : fl.app);
+	}
+	return parts.length ? parts.join(' · ') : '-';
+}
+
 return view.extend({
 	load: function() {
 		return callFlows().catch(function() {
@@ -39,10 +74,10 @@ return view.extend({
 		var searchInput = E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'placeholder': '搜索域名 / 目标 / 节点 / 通道…',
+			'placeholder': '搜索域名 / IP / 进程 / 出口…',
 			'style': 'width:220px;'
 		});
-		var exitFilter = E('select', { 'class': 'cbi-input-select', 'style': 'width:140px;' }, [
+		var exitFilter = E('select', { 'class': 'cbi-input-select', 'style': 'width:150px;' }, [
 			E('option', { 'value': 'all' }, '全部出口')
 		]);
 		var pauseBtn = E('button', { 'class': 'btn cbi-button' }, '暂停刷新');
@@ -56,20 +91,19 @@ return view.extend({
 			} else {
 				var totalUp = 0, totalDown = 0;
 				for (var a = 0; a < latestFlows.length; a++) {
-					totalUp += Number(latestFlows[a].tx_bytes || latestFlows[a].bytes_up || latestFlows[a].sent || 0);
-					totalDown += Number(latestFlows[a].rx_bytes || latestFlows[a].bytes_down || latestFlows[a].received || 0);
+					totalUp += getUp(latestFlows[a]);
+					totalDown += getDown(latestFlows[a]);
 				}
 				summaryEl.appendChild(renderBadge('活跃连接: ' + latestFlows.length, '#2e7d32'));
 				summaryEl.appendChild(renderBadge('上行: ' + fmtBytes(totalUp), '#1565c0'));
 				summaryEl.appendChild(renderBadge('下行: ' + fmtBytes(totalDown), '#00695c'));
 			}
 
-			// Update exit filter options without resetting user choice
 			var curSel = exitFilter.value || 'all';
 			var seenEx = {};
 			var exOpts = [];
 			for (var e = 0; e < latestFlows.length; e++) {
-				var exName = latestFlows[e].exit || latestFlows[e].on || latestFlows[e].way || '';
+				var exName = getExit(latestFlows[e]);
 				if (exName && !seenEx[exName]) {
 					seenEx[exName] = true;
 					exOpts.push(exName);
@@ -79,46 +113,81 @@ return view.extend({
 			while (exitFilter.firstChild) exitFilter.removeChild(exitFilter.firstChild);
 			exitFilter.appendChild(E('option', { 'value': 'all' }, '全部出口 (' + latestFlows.length + ')'));
 			for (var k = 0; k < exOpts.length; k++) {
-				var opt = E('option', { 'value': exOpts[k] }, exOpts[k]);
+				var opt = E('option', { 'value': exOpts[k] }, exOpts[k] === 'direct' ? '直连 (direct)' : exOpts[k]);
 				if (exOpts[k] === curSel) opt.selected = true;
 				exitFilter.appendChild(opt);
 			}
 
 			var q = (searchInput.value || '').trim().toLowerCase();
 			var fExit = exitFilter.value || 'all';
-			var rows = [];
+			var filtered = [];
 			for (var i = 0; i < latestFlows.length; i++) {
 				var fl = latestFlows[i];
-				var ex = fl.exit || fl.on || fl.way || '-';
+				var ex = getExit(fl) || '-';
 				if (fExit !== 'all' && ex !== fExit) continue;
-				var target = fl.name || fl.dest || fl.remote || '-';
+				var name = fl.name || '';
+				var addr = fl.addr || fl.dest || fl.remote || '';
 				var lane = fl.lane || '';
 				var proto = (fl.proto || 'tcp').toUpperCase();
+				var src = getSource(fl);
 				if (q) {
-					var hay = (target + ' ' + ex + ' ' + lane + ' ' + proto + ' ' + (fl.src || fl.local || '')).toLowerCase();
+					var hay = (name + ' ' + addr + ' ' + ex + ' ' + lane + ' ' + proto + ' ' + src).toLowerCase();
 					if (hay.indexOf(q) === -1) continue;
 				}
-				var up = fl.tx_bytes || fl.bytes_up || fl.sent || 0;
-				var down = fl.rx_bytes || fl.bytes_down || fl.received || 0;
-				var exitCell = [ renderBadge(ex, ex === 'direct' ? '#607d8b' : '#1565c0') ];
-				if (lane) exitCell.push(renderBadge(lane, '#00695c'));
+				filtered.push({
+					fl: fl,
+					ex: ex,
+					name: name,
+					addr: addr,
+					lane: lane,
+					proto: proto,
+					src: src,
+					up: getUp(fl),
+					down: getDown(fl)
+				});
+			}
+
+			// Sort by total traffic descending, then domain-bearing flows first
+			filtered.sort(function(a, b) {
+				var diff = (b.up + b.down) - (a.up + a.down);
+				if (diff !== 0) return diff;
+				if (a.name && !b.name) return -1;
+				if (!a.name && b.name) return 1;
+				return (a.fl.age_ms || 0) - (b.fl.age_ms || 0);
+			});
+
+			var rows = [];
+			for (var j = 0; j < filtered.length && j < 200; j++) {
+				var item = filtered[j];
+				var targetNodes = [];
+				if (item.name && item.addr) {
+					targetNodes.push(E('div', { 'style': 'font-weight:600;' }, item.name));
+					targetNodes.push(E('div', { 'style': 'font-size:11px;opacity:0.65;' }, item.addr));
+				} else {
+					targetNodes.push(E('div', {}, item.name || item.addr || '-'));
+				}
+
+				var exitCell = [
+					renderBadge(item.ex === 'direct' ? '直连' : item.ex, item.ex === 'direct' ? '#607d8b' : '#1565c0')
+				];
+				if (item.lane) exitCell.push(renderBadge(item.lane, '#00695c'));
 
 				rows.push(E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td' }, [ renderBadge(proto, '#455a64') ]),
-					E('td', { 'class': 'td', 'style': 'font-family:monospace;word-break:break-all;' }, target),
-					E('td', { 'class': 'td', 'style': 'font-family:monospace;font-size:12px;opacity:0.8;' }, fl.src || fl.client || '-'),
+					E('td', { 'class': 'td' }, [ renderBadge(item.proto, item.proto === 'UDP' ? '#6a1b9a' : '#455a64') ]),
+					E('td', { 'class': 'td', 'style': 'font-family:monospace;word-break:break-all;' }, targetNodes),
+					E('td', { 'class': 'td', 'style': 'font-family:monospace;font-size:12px;opacity:0.85;' }, item.src),
 					E('td', { 'class': 'td' }, exitCell),
-					E('td', { 'class': 'td', 'style': 'font-family:monospace;white-space:nowrap;' }, fmtBytes(up)),
-					E('td', { 'class': 'td', 'style': 'font-family:monospace;white-space:nowrap;' }, fmtBytes(down))
+					E('td', { 'class': 'td', 'style': 'font-family:monospace;white-space:nowrap;' }, fmtBytes(item.up)),
+					E('td', { 'class': 'td', 'style': 'font-family:monospace;white-space:nowrap;' }, fmtBytes(item.down)),
+					E('td', { 'class': 'td', 'style': 'font-family:monospace;white-space:nowrap;opacity:0.75;' }, fmtDuration(item.fl.age_ms))
 				]));
-				if (rows.length >= 200) break;
 			}
 
 			while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
 			if (!rows.length) {
 				tbody.appendChild(E('tr', { 'class': 'tr' }, [
-					E('td', { 'class': 'td', 'colspan': '6', 'style': 'text-align:center;opacity:0.7;padding:20px;' },
-						latestErr ? latestErr : '当前没有匹配的活跃代理连接')
+					E('td', { 'class': 'td', 'colspan': '7', 'style': 'text-align:center;opacity:0.7;padding:20px;' },
+						latestErr ? latestErr : '当前没有匹配的活跃连接')
 				]));
 			} else {
 				for (var r = 0; r < rows.length; r++) tbody.appendChild(rows[r]);
@@ -159,7 +228,7 @@ return view.extend({
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, 'Yamabiko 实时连接'),
-			E('div', { 'class': 'cbi-map-descr' }, '实时展示通过 TUN 网关（/flows）的活跃连接、命中出口/通道与上下行流量，每 3 秒自动刷新。'),
+			E('div', { 'class': 'cbi-map-descr' }, '实时展示通过 TUN 网关（/flows）的活跃连接、命中出口/通道与上下行流量，按流量倒序排列，每 3 秒自动刷新。'),
 			E('div', { 'class': 'cbi-section', 'style': 'padding:12px 16px;margin-bottom:14px;' }, [
 				E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;' }, [
 					summaryEl,
@@ -177,10 +246,11 @@ return view.extend({
 						E('tr', { 'class': 'tr table-titles' }, [
 							E('th', { 'class': 'th' }, '协议'),
 							E('th', { 'class': 'th' }, '目标域名 / 地址'),
-							E('th', { 'class': 'th' }, '来源设备'),
+							E('th', { 'class': 'th' }, '来源 / 进程'),
 							E('th', { 'class': 'th' }, '出口 / 通道'),
 							E('th', { 'class': 'th' }, '上行'),
-							E('th', { 'class': 'th' }, '下行')
+							E('th', { 'class': 'th' }, '下行'),
+							E('th', { 'class': 'th' }, '持续')
 						])
 					]),
 					tbody
