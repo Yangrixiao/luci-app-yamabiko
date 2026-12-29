@@ -240,6 +240,14 @@ function buildLinkMap(mesh) {
 	return map;
 }
 
+function parseCanList(canVal) {
+	if (Array.isArray(canVal)) return canVal.map(function(s) { return String(s).trim(); }).filter(Boolean);
+	if (typeof canVal === 'string' && canVal.trim()) {
+		return canVal.split(',').map(function(s) { return s.trim(); }).filter(Boolean);
+	}
+	return [];
+}
+
 function openEditNodeModal(node, onReload) {
 	var nameInput = E('input', {
 		'type': 'text',
@@ -263,7 +271,7 @@ function openEditNodeModal(node, onReload) {
 		[ 'manage', 'manage（远端管理）' ],
 		[ 'admit',  'admit（成员审批）' ]
 	];
-	var curCan = Array.isArray(node.can) ? node.can : [];
+	var curCan = parseCanList(node.can);
 	var rightChecks = {};
 	var rightBox = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:8px 14px;margin-bottom:10px;' },
 		allRights.map(function(item) {
@@ -312,7 +320,7 @@ function openEditNodeModal(node, onReload) {
 						Do: 'change',
 						Who: node.id,
 						Name: (nameInput.value || '').trim(),
-						Can: newCan,
+						Can: newCan.join(','),
 						Behind: behindArr
 					};
 					var k = (keyInput.value || '').trim();
@@ -383,6 +391,58 @@ function renderMeshDashboard(mesh, onReload) {
 				}, '编辑')
 			];
 			if (!isSelf) {
+				var canArr = parseCanList(node.can);
+				var hasOpen = canArr.indexOf('open') !== -1;
+				actions.push(E('button', {
+					'class': 'btn cbi-button ' + (hasOpen ? 'cbi-button-action' : 'cbi-button-positive'),
+					'style': 'margin-right:4px;',
+					'title': hasOpen ? '点击收回该节点访问路由器局域网（open）权限' : '点击授予该节点访问路由器局域网（open）权限',
+					'click': function() {
+						var nextCan = canArr.filter(function(x) { return x !== 'open'; });
+						if (!hasOpen) nextCan.push('open');
+						var submitChange = function(keyStr) {
+							var ask = { Do: 'change', Who: node.id, Can: nextCan.join(',') };
+							if (keyStr) ask.Key = keyStr;
+							return callMeshAsk(JSON.stringify(ask)).then(function(res) {
+								if (res && res.ok) {
+									ui.addNotification(null, E('p', (hasOpen ? '已禁止 ' : '已允许 ') + node.name + ' 访问路由器局域网'), 'info');
+									setTimeout(onReload, 1000);
+								} else {
+									var errMsg = (res && res.error) || '未知错误';
+									if (!keyStr && /before it|owner|key|admit/i.test(errMsg)) {
+										var keyPrompt = E('input', {
+											'type': 'password',
+											'class': 'cbi-input-text',
+											'placeholder': 'tsubasa-owner:...',
+											'style': 'width:100%;margin:8px 0;box-sizing:border-box;'
+										});
+										ui.showModal((hasOpen ? '禁止 ' : '允许 ') + node.name + ' 访问局域网', [
+											E('p', {}, '该节点需要 Owner Key 授权修改权限：'),
+											keyPrompt,
+											E('div', { 'class': 'right' }, [
+												E('button', { 'class': 'btn cbi-button', 'style': 'margin-right:8px;', 'click': ui.hideModal }, '取消'),
+												E('button', {
+													'class': 'btn cbi-button cbi-button-positive',
+													'click': function() {
+														var kv = (keyPrompt.value || '').trim();
+														if (!kv) return;
+														ownerKeyInput.value = kv;
+														ui.hideModal();
+														submitChange(kv);
+													}
+												}, '确认')
+											])
+										]);
+									} else {
+										ui.addNotification(null, E('p', '修改失败: ' + errMsg), 'error');
+									}
+								}
+							});
+						};
+						return submitChange((ownerKeyInput.value || '').trim());
+					}
+				}, hasOpen ? '禁止内网' : '允许内网'));
+
 				actions.push(E('button', {
 					'class': 'btn cbi-button cbi-button-remove',
 					'click': function() {
@@ -491,146 +551,11 @@ function renderMeshDashboard(mesh, onReload) {
 		})
 	}, '退出当前 Mesh');
 
-	// ── VPS / 远端节点访问路由器局域网控制卡片 ──────────────────────────────
-	var selfNode = null;
-	var remoteNodes = [];
-	for (var m = 0; m < nodes.length; m++) {
-		if (nodes[m].id === selfId) selfNode = nodes[m];
-		else remoteNodes.push(nodes[m]);
-	}
-	var selfBehind = (selfNode && Array.isArray(selfNode.behind)) ? selfNode.behind : [];
-	var lanKeyInput = E('input', {
-		'type': 'password',
-		'class': 'cbi-input-text',
-		'placeholder': 'Owner Key（修改比本机更早入网的 VPS 权限时填写）',
-		'style': 'width:320px;margin-right:8px;'
-	});
-	var lanSubnetInput = E('input', {
-		'type': 'text',
-		'class': 'cbi-input-text',
-		'value': selfBehind.length ? selfBehind.join(', ') : '10.0.0.0/24',
-		'placeholder': '如: 10.0.0.0/24（多个用逗号分隔）',
-		'style': 'width:240px;margin-right:8px;'
-	});
-
-	var advertiseBtn = E('button', {
-		'class': 'btn cbi-button cbi-button-positive',
-		'style': 'margin-right:6px;',
-		'click': ui.createHandlerFn(this, function() {
-			if (!selfNode) return;
-			var raw = (lanSubnetInput.value || '').trim();
-			var arr = raw ? raw.split(',').map(function(s) { return s.trim(); }).filter(Boolean) : [];
-			if (!arr.length) {
-				ui.addNotification(null, E('p', '请填写要暴露给 Mesh 的局域网网段，如 10.0.0.0/24'), 'warning');
-				return;
-			}
-			var ask = { Do: 'change', Who: selfNode.id, Behind: arr };
-			var k = (lanKeyInput.value || ownerKeyInput.value || '').trim();
-			if (k) ask.Key = k;
-			return callMeshAsk(JSON.stringify(ask)).then(function(res) {
-				if (res && res.ok) {
-					ui.addNotification(null, E('p', '已向 Mesh 宣告本机局域网网段: ' + arr.join(', ') + '（请确保上方「允许 Mesh 节点访问路由器局域网」已开启）'), 'info');
-					setTimeout(onReload, 1000);
-				} else {
-					ui.addNotification(null, E('p', '宣告失败: ' + ((res && res.error) || '未知错误')), 'error');
-				}
-			});
-		})
-	}, '宣告局域网网段');
-
-	var revokeSubnetBtn = E('button', {
-		'class': 'btn cbi-button cbi-button-remove',
-		'click': ui.createHandlerFn(this, function() {
-			if (!selfNode) return;
-			var ask = { Do: 'change', Who: selfNode.id, Behind: [] };
-			var k = (lanKeyInput.value || ownerKeyInput.value || '').trim();
-			if (k) ask.Key = k;
-			return callMeshAsk(JSON.stringify(ask)).then(function(res) {
-				if (res && res.ok) {
-					ui.addNotification(null, E('p', '已撤销本机局域网网段宣告'), 'info');
-					setTimeout(onReload, 1000);
-				} else {
-					ui.addNotification(null, E('p', '撤销失败: ' + ((res && res.error) || '未知错误')), 'error');
-				}
-			});
-		})
-	}, '撤销宣告');
-
-	var vpsRows = [
-		E('tr', { 'class': 'tr table-titles' }, [
-			E('th', { 'class': 'th' }, 'VPS / 远端节点'),
-			E('th', { 'class': 'th' }, 'Mesh 内网 IP'),
-			E('th', { 'class': 'th' }, '访问路由器局域网权限'),
-			E('th', { 'class': 'th right' }, '一键控制')
-		])
-	];
-
-	for (var r = 0; r < remoteNodes.length; r++) {
-		(function(rn) {
-			var canArr = Array.isArray(rn.can) ? rn.can : [];
-			var hasOpen = canArr.indexOf('open') !== -1;
-			var toggleBtn = E('button', {
-				'class': 'btn cbi-button ' + (hasOpen ? 'cbi-button-remove' : 'cbi-button-positive'),
-				'click': ui.createHandlerFn(this, function() {
-					var nextCan = canArr.filter(function(x) { return x !== 'open'; });
-					if (!hasOpen) nextCan.push('open');
-					var ask = { Do: 'change', Who: rn.id, Can: nextCan };
-					var k = (lanKeyInput.value || ownerKeyInput.value || '').trim();
-					if (k) ask.Key = k;
-					return callMeshAsk(JSON.stringify(ask)).then(function(res) {
-						if (res && res.ok) {
-							ui.addNotification(null, E('p', (hasOpen ? '已禁止 ' : '已允许 ') + rn.name + ' 访问路由器局域网'), 'info');
-							setTimeout(onReload, 1000);
-						} else {
-							var errMsg = (res && res.error) || '未知错误';
-							ui.addNotification(null, E('p', '修改失败: ' + errMsg + '（若该节点早于本机入网，请在上方填入 Owner Key 后重试）'), 'error');
-						}
-					});
-				})
-			}, hasOpen ? '禁止访问局域网' : '允许访问局域网');
-
-			vpsRows.push(E('tr', { 'class': 'tr' }, [
-				E('td', { 'class': 'td' }, [ E('strong', {}, rn.name || rn.id.slice(0, 8)) ]),
-				E('td', { 'class': 'td', 'style': 'font-family:monospace;' }, rn.ip || '-'),
-				E('td', { 'class': 'td' }, [
-					hasOpen
-						? renderBadge('已允许访问内网 (open)', '#2e7d32')
-						: renderBadge('已禁止访问内网', '#757575')
-				]),
-				E('td', { 'class': 'td right' }, [ toggleBtn ])
-			]));
-		})(remoteNodes[r]);
-	}
-
-	var lanControlCard = E('div', { 'class': 'cbi-section', 'style': 'padding:14px 16px;margin-bottom:14px;' }, [
-		E('h3', {}, 'VPS 访问路由器局域网控制'),
-		E('div', { 'style': 'font-size:12px;opacity:0.8;margin-bottom:10px;' }, [
-			'本机当前宣告状态：',
-			selfBehind.length
-				? renderBadge('已宣告 ' + selfBehind.join(', '), '#2e7d32')
-				: renderBadge('未宣告局域网网段', '#757575'),
-			'（需同时开启上方「允许 Mesh 节点访问路由器局域网」开关并保存生效）'
-		]),
-		E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px;' }, [
-			lanSubnetInput,
-			advertiseBtn,
-			selfBehind.length ? revokeSubnetBtn : ''
-		]),
-		E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px;' }, [
-			E('span', { 'style': 'font-size:12px;font-weight:600;' }, '授权密钥：'),
-			lanKeyInput
-		]),
-		remoteNodes.length
-			? E('table', { 'class': 'table cbi-section-table' }, vpsRows)
-			: E('div', { 'style': 'font-size:12px;opacity:0.7;' }, '当前 Mesh 中暂无其他远端节点。')
-	]);
-
 	return E('div', {}, [
 		E('div', { 'class': 'cbi-section', 'style': 'padding:14px 16px;margin-bottom:14px;' }, [
 			E('h3', {}, '全网节点 (' + nodes.length + ')'),
 			E('table', { 'class': 'table cbi-section-table' }, rows)
 		]),
-		lanControlCard,
 		E('div', { 'class': 'cbi-section', 'style': 'padding:14px 16px;' }, [
 			E('h3', {}, '成员邀请与服务共享'),
 			E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px;' }, [
@@ -702,6 +627,10 @@ return view.extend({
 		o.placeholder = 'br-lan';
 		o.rmempty = false;
 		o.depends('lan_forward', '1');
+		var lanIfaces = Array.isArray(meshStatus.lan_ifaces) && meshStatus.lan_ifaces.length ? meshStatus.lan_ifaces : [ 'br-lan' ];
+		for (var fi = 0; fi < lanIfaces.length; fi++) {
+			o.value(lanIfaces[fi], lanIfaces[fi]);
+		}
 
 		var doRestart = function() {
 			return callRestartRender().then(function() {

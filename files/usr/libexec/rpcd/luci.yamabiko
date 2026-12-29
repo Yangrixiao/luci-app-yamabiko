@@ -185,7 +185,18 @@ collect_mesh_status() {
 		esac
 	fi
 
-	printf '{"main_enabled":%s,"mesh_enabled":%s,"gateway_enabled":%s,"binary_ok":%s,"running":%s,"sock_ready":%s,"pid":"%s","rss_kb":%d,"error":"%s","mesh":%s}\n' \
+	local ifaces_json="" iface
+	[ -d /sys/class/net/br-lan ] && ifaces_json='"br-lan"'
+	for iface in /sys/class/net/*; do
+		iface="${iface##*/}"
+		case "$iface" in
+			''|lo|br-lan|yamabiko*|pppoe-*|dae*|sit*|gre*|ip6tnl*|ifb*|teql*) continue ;;
+		esac
+		[ -n "$ifaces_json" ] && ifaces_json="${ifaces_json},"
+		ifaces_json="${ifaces_json}\"$(json_escape "$iface")\""
+	done
+
+	printf '{"main_enabled":%s,"mesh_enabled":%s,"gateway_enabled":%s,"binary_ok":%s,"running":%s,"sock_ready":%s,"pid":"%s","rss_kb":%d,"error":"%s","lan_ifaces":[%s],"mesh":%s}\n' \
 		"$([ "$main_en" = "1" ] && echo true || echo false)" \
 		"$([ "$mesh_en" = "1" ] && echo true || echo false)" \
 		"$([ "$gw_en" = "1" ] && echo true || echo false)" \
@@ -195,6 +206,7 @@ collect_mesh_status() {
 		"$(json_escape "$pid")" \
 		"$rss_kb" \
 		"$(json_escape "$api_err")" \
+		"$ifaces_json" \
 		"$mesh_json"
 }
 
