@@ -511,7 +511,11 @@ render() {
 
 		printf '# ── 分流路由与规则 ──────────────────────────────────────────────────────────\n'
 		printf '%s[route]\n' "$pfx"
-		[ -n "$domestic" ] && printf '%sdomestic = "%s"                     # 内置中国大陆 IP 段直连\n' "$pfx" "$domestic" || printf '# domestic = "cn"\n'
+		if [ -n "$domestic" ] && [ "$domestic" != "off" ]; then
+			printf '%sdomestic = "%s"                     # 内置中国大陆 IP 段直连\n' "$pfx" "$domestic"
+		else
+			printf '# domestic = "cn"                  # 已关闭默认分流，全靠下方分流规则\n'
+		fi
 		printf '%sipv6     = "%s"                  # block（防泄露）| direct | tunnel\n' "$pfx" "$ipv6"
 		[ -n "$direct_cidrs" ] && printf '%sdirect   = %s\n' "$pfx" "$(format_toml_array "$direct_cidrs")" || printf '# direct   = ["100.64.0.0/10"]\n'
 		printf '%srefresh  = "24h"                    # 外部规则集自动刷新周期\n' "$pfx"

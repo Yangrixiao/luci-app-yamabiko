@@ -299,7 +299,10 @@ return view.extend({
 		o.description = '指定写入 [gateway].lan 的局域网 CIDR（避免误把多 WAN 的私网/CGNAT 地址纳入网关）；若在「访问控制」开启白名单则优先使用白名单。';
 
 		o = s.taboption('basic', form.ListValue, 'domestic', '默认分流模式');
-		o.value('cn', '中国大陆直连 + 其余代理（cn，推荐）'); o.value('', '全局代理（所有流量走隧道）'); o.default = 'cn';
+		o.value('cn', '中国大陆直连 + 其余代理（cn，推荐）');
+		o.value('off', '关闭（全靠分流规则，未命中走主出口）');
+		o.default = 'cn';
+		o.rmempty = false;
 		o = s.taboption('basic', form.Flag, 'auto_probe', '未命中规则的域名自动探测分流'); o.default = '1'; o.rmempty = false;
 		o = s.taboption('basic', form.ListValue, 'ipv6', 'IPv6 策略');
 		o.value('block', '阻止泄露（推荐，回落 IPv4）'); o.value('direct', '直连物理口'); o.value('tunnel', '走隧道'); o.default = 'block';
