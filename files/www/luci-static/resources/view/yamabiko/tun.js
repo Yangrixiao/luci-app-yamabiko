@@ -620,15 +620,36 @@ return view.extend({
 		var self = this;
 		return m.render().then(function(mapEl) {
 			if (gwStatus.running) {
+				var liveRtt = {};
+				if (gwStatus.detail && Array.isArray(gwStatus.detail.lanes)) {
+					for (var li = 0; li < gwStatus.detail.lanes.length; li++) {
+						var litem = gwStatus.detail.lanes[li];
+						var lnode = litem && (litem.on || litem.exit);
+						if (lnode && !litem.closed && litem.rtt_ms > 0) liveRtt[lnode] = litem.rtt_ms;
+					}
+				}
 				callNodesProbe().then(function(res) {
 					if (res && res.ok && Array.isArray(res.data)) {
+						var byName = {};
 						for (var p = 0; p < res.data.length; p++) {
 							var nd = res.data[p];
-							var cell = nodeRttCells[nd.name];
-							if (!cell) continue;
+							if (nd && nd.name) byName[nd.name] = nd;
+						}
+						for (var name in nodeRttCells) {
+							var cell = nodeRttCells[name];
+							var rec = byName[name];
+							var meshRec = byName[name + '.internal'];
+							var ok = false, rtt = 0;
+							if (rec && rec.ok) {
+								ok = true; rtt = rec.rtt_ms;
+							} else if (liveRtt[name]) {
+								ok = true; rtt = liveRtt[name];
+							} else if (meshRec && meshRec.ok) {
+								ok = true; rtt = meshRec.rtt_ms;
+							}
 							var prefix = cell.active ? '当前 · ' : '';
-							cell.el.textContent = nd.ok ? (prefix + nd.rtt_ms + ' ms') : (prefix + '不可达');
-							cell.el.style.background = !nd.ok ? '#c62828' : (cell.active ? '#00695c' : (nd.rtt_ms < 120 ? '#2e7d32' : (nd.rtt_ms < 250 ? '#ef6c00' : '#d84315')));
+							cell.el.textContent = ok ? (prefix + rtt + ' ms') : (prefix + '不可达');
+							cell.el.style.background = !ok ? '#c62828' : (cell.active ? '#00695c' : (rtt < 120 ? '#2e7d32' : (rtt < 250 ? '#ef6c00' : '#d84315')));
 						}
 					}
 				}).catch(function() {});
