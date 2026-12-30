@@ -203,7 +203,7 @@ function renderHeader(st, nodeNames) {
 
 	var rightEls = [];
 	if (st.running && nodeNames.length > 0) {
-		var sel = E('select', { 'class': 'cbi-input-select', 'style': 'margin-right:6px;' },
+		var sel = E('select', { 'class': 'cbi-input-select', 'style': 'width:auto;min-width:96px;max-width:160px;margin:0;' },
 			nodeNames.map(function(n) {
 				var opt = E('option', { 'value': n }, n);
 				if (st.detail && st.detail.active === n) opt.selected = true;
@@ -213,6 +213,7 @@ function renderHeader(st, nodeNames) {
 		rightEls.push(sel);
 		rightEls.push(E('button', {
 			'class': 'btn cbi-button cbi-button-positive',
+			'style': 'white-space:nowrap;flex-shrink:0;',
 			'click': ui.createHandlerFn(this, function() {
 				var target = sel.value;
 				return callGatewaySwitch(target, '').then(function(res) {
@@ -235,7 +236,7 @@ function renderHeader(st, nodeNames) {
 			'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;'
 		}, [
 			E('div', {}, badges),
-			rightEls.length ? E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;' }, rightEls) : ''
+			rightEls.length ? E('div', { 'style': 'display:inline-flex;flex-wrap:nowrap;align-items:center;gap:8px;white-space:nowrap;' }, rightEls) : ''
 		])
 	]);
 }
@@ -415,7 +416,7 @@ return view.extend({
 		o = s.taboption('transport', form.Value, 'conn_window', '流窗口大小'); o.placeholder = '默认 32M'; o.rmempty = true;
 
 		s = m.section(form.GridSection, 'gw_node', '节点列表',
-			'TUN 网关仅使用此列表中的已启用节点；支持粘贴 tsubasa:// 链接导入、从 SOCKS5 实例一键导入，以及一键全节点测速。');
+			'TUN 网关仅使用此列表中的已启用节点；支持粘贴 tsubasa:// 链接导入或从 SOCKS5 实例一键导入。');
 		s.addremove = true; s.anonymous = true; s.sortable = true; s.nodescriptions = true;
 		var nodeRttCells = {};
 		var origNodeAdd = s.renderSectionAdd;
@@ -423,31 +424,6 @@ return view.extend({
 			var el = origNodeAdd.call(this, extra_class);
 			el.appendChild(E('button', { 'class': 'btn cbi-button cbi-button-positive', 'style': 'margin-left:8px;', 'click': ui.createHandlerFn(this, openImportLinksModal) }, '粘贴 tsubasa:// 链接导入节点'));
 			el.appendChild(E('button', { 'class': 'btn cbi-button', 'style': 'margin-left:8px;', 'click': ui.createHandlerFn(this, importFromSocksInstances) }, '从 SOCKS5 实例导入节点'));
-			if (gwStatus.running) {
-				el.appendChild(E('button', {
-					'class': 'btn cbi-button cbi-button-action',
-					'style': 'margin-left:8px;',
-					'click': ui.createHandlerFn(this, function() {
-						for (var nk in nodeRttCells) {
-							nodeRttCells[nk].textContent = '测速中…';
-							nodeRttCells[nk].style.background = '#455a64';
-						}
-						return callNodesProbe().then(function(res) {
-							if (res && res.ok && Array.isArray(res.data)) {
-								for (var p = 0; p < res.data.length; p++) {
-									var nd = res.data[p];
-									var badge = nodeRttCells[nd.name];
-									if (!badge) continue;
-									badge.textContent = nd.ok ? (nd.rtt_ms + ' ms') : '不可达';
-									badge.style.background = !nd.ok ? '#c62828' : (nd.rtt_ms < 120 ? '#2e7d32' : (nd.rtt_ms < 250 ? '#ef6c00' : '#d84315'));
-								}
-							} else {
-								ui.addNotification(null, E('p', '节点测速失败: ' + ((res && res.error) || '无返回')), 'error');
-							}
-						});
-					})
-				}, '全节点测速'));
-			}
 			return el;
 		};
 		o = s.option(form.Flag, 'enabled', '启用'); o.default = '1'; o.editable = true; o.rmempty = false;
@@ -460,13 +436,17 @@ return view.extend({
 		o.placeholder = '留空直连，或选同网 Mesh 节点中转 (v313.70+)';
 		o.rmempty = true;
 		o = s.option(form.Value, 'query', '链接附加参数'); o.placeholder = '如: look=quic 或 also=...'; o.rmempty = true;
-		o = s.option(form.DummyValue, '_rtt', '测速延迟');
+		o = s.option(form.DummyValue, '_rtt', '实时状态');
 		o.modalonly = false;
 		o.rawhtml = false;
 		o.textvalue = function(section_id) {
+			var en = uci.get('yamabiko', section_id, 'enabled');
 			var n = (uci.get('yamabiko', section_id, 'name') || '').trim();
-			var sp = renderBadge('-', '#607d8b');
-			if (n) nodeRttCells[n] = sp;
+			if (en === '0') return renderBadge('已禁用', '#607d8b');
+			if (!gwStatus.running) return renderBadge('未运行', '#607d8b');
+			var isActive = (gwStatus.detail && gwStatus.detail.active === n);
+			var sp = renderBadge(isActive ? '当前 · 探测中' : '探测中…', isActive ? '#00695c' : '#455a64');
+			if (n) nodeRttCells[n] = { el: sp, active: isActive };
 			return sp;
 		};
 
@@ -639,6 +619,20 @@ return view.extend({
 
 		var self = this;
 		return m.render().then(function(mapEl) {
+			if (gwStatus.running) {
+				callNodesProbe().then(function(res) {
+					if (res && res.ok && Array.isArray(res.data)) {
+						for (var p = 0; p < res.data.length; p++) {
+							var nd = res.data[p];
+							var cell = nodeRttCells[nd.name];
+							if (!cell) continue;
+							var prefix = cell.active ? '当前 · ' : '';
+							cell.el.textContent = nd.ok ? (prefix + nd.rtt_ms + ' ms') : (prefix + '不可达');
+							cell.el.style.background = !nd.ok ? '#c62828' : (cell.active ? '#00695c' : (nd.rtt_ms < 120 ? '#2e7d32' : (nd.rtt_ms < 250 ? '#ef6c00' : '#d84315')));
+						}
+					}
+				}).catch(function() {});
+			}
 			return E('div', {}, [ renderHeader.call(self, gwStatus, nodeNames), mapEl ]);
 		});
 	},
