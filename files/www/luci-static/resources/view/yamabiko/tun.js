@@ -527,31 +527,35 @@ return view.extend({
 		var origRuleAdd = s.renderSectionAdd;
 		s.renderSectionAdd = function(extra_class) {
 			var el = origRuleAdd.call(this, extra_class);
-			el.appendChild(E('button', { 'class': 'btn cbi-button cbi-button-positive', 'style': 'margin-left:8px;', 'click': ui.createHandlerFn(this, openImportRulesModal) }, '批量导入分流规则'));
+			el.style.display = 'flex';
+			el.style.flexWrap = 'wrap';
+			el.style.alignItems = 'center';
+			el.style.gap = '8px';
+			el.appendChild(E('button', { 'class': 'btn cbi-button cbi-button-positive', 'click': ui.createHandlerFn(this, openImportRulesModal) }, '批量导入分流规则'));
 			if (gwStatus.running) {
 				var testTarget = E('input', {
 					'type': 'text',
 					'class': 'cbi-input-text',
-					'placeholder': '测试域名或 IP，如 openai.com',
-					'style': 'width:200px;'
+					'placeholder': '域名或 IP，如 openai.com',
+					'style': 'width:220px;margin:0;'
 				});
 				var testPort = E('input', {
 					'type': 'text',
 					'class': 'cbi-input-text',
 					'placeholder': '端口',
-					'style': 'width:70px;'
+					'style': 'width:76px;margin:0;'
 				});
-				var testProto = E('select', { 'class': 'cbi-input-select', 'style': 'width:72px;' }, [
+				var testProto = E('select', { 'class': 'cbi-input-select', 'style': 'width:82px;margin:0;' }, [
 					E('option', { 'value': '' }, 'TCP'),
 					E('option', { 'value': '1' }, 'UDP')
 				]);
 				var lanHosts = Array.isArray(gwStatus.lan_hosts) ? gwStatus.lan_hosts : [];
-				var testDev = E('select', { 'class': 'cbi-input-select', 'style': 'width:140px;' }, [
+				var testDev = E('select', { 'class': 'cbi-input-select', 'style': 'width:150px;margin:0;' }, [
 					E('option', { 'value': '' }, '任意设备')
 				].concat(lanHosts.map(function(h) {
 					return E('option', { 'value': h.ip }, (h.name ? (h.name + ' (' + h.ip + ')') : h.ip));
 				})));
-				var testOut = E('span', { 'style': 'font-size:12px;' }, '');
+				var testOut = E('span', { 'style': 'font-size:12.5px;margin-left:4px;' }, '');
 				var runTest = function() {
 					var raw = (testTarget.value || '').trim();
 					var port = (testPort.value || '').trim();
@@ -582,11 +586,11 @@ return view.extend({
 				};
 				testTarget.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { ev.preventDefault(); runTest(); } });
 				el.appendChild(E('div', {
-					'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px;padding-top:8px;border-top:1px dashed rgba(128,128,128,0.25);'
+					'style': 'flex:1 0 100%;width:100%;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px;padding-top:10px;border-top:1px solid rgba(128,128,128,0.2);'
 				}, [
-					E('span', { 'style': 'font-size:12px;font-weight:600;opacity:0.75;' }, '规则测试：'),
+					E('span', { 'style': 'font-size:12.5px;font-weight:600;opacity:0.8;white-space:nowrap;' }, '规则测试：'),
 					testTarget, testPort, testProto, testDev,
-					E('button', { 'class': 'btn cbi-button cbi-button-action', 'click': ui.createHandlerFn(this, runTest) }, '测试命中'),
+					E('button', { 'class': 'btn cbi-button cbi-button-action', 'style': 'margin:0;white-space:nowrap;', 'click': ui.createHandlerFn(this, runTest) }, '测试命中'),
 					testOut
 				]));
 			}
