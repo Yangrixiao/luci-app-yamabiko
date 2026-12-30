@@ -315,9 +315,48 @@ handle_config_read() {
 	json_dump
 }
 
+handle_config_validate() {
+	local content="$1"
+	if [ ! -S "$MESH_SOCK" ]; then
+		printf '{"ok":true,"valid":true,"skipped":true,"message":"核心未运行，跳过在线校验"}\n'
+		return 0
+	fi
+	local resp code payload
+	resp="$(printf '%s' "$content" | curl -sS --max-time 10 --unix-socket "$MESH_SOCK" \
+		-H 'Content-Type: text/plain; charset=utf-8' \
+		-X POST --data-binary @- \
+		-w '\n%{http_code}' "http://localhost/config?try=1" 2>&1)"
+	code="$(printf '%s\n' "$resp" | tail -n1)"
+	payload="$(printf '%s\n' "$resp" | sed '$d')"
+	case "$code" in
+		2*|501)
+			printf '{"ok":true,"valid":true,"message":"配置校验通过"}\n'
+			;;
+		*)
+			printf '{"ok":false,"valid":false,"http_code":"%s","error":"%s"}\n' "$(json_escape "$code")" "$(json_escape "$payload")"
+			;;
+	esac
+}
+
 handle_config_write() {
 	config_load yamabiko
 	local content="$1" do_restart="$2" cfg_path dir_path
+	if [ "$do_restart" = "1" ] && [ -S "$MESH_SOCK" ]; then
+		local vresp vcode vpay
+		vresp="$(printf '%s' "$content" | curl -sS --max-time 10 --unix-socket "$MESH_SOCK" \
+			-H 'Content-Type: text/plain; charset=utf-8' \
+			-X POST --data-binary @- \
+			-w '\n%{http_code}' "http://localhost/config?try=1" 2>&1)"
+		vcode="$(printf '%s\n' "$vresp" | tail -n1)"
+		vpay="$(printf '%s\n' "$vresp" | sed '$d')"
+		case "$vcode" in
+			2*|501) ;;
+			400)
+				printf '{"ok":false,"error":"%s"}\n' "$(json_escape "$vpay")"
+				return 0
+				;;
+		esac
+	fi
 	cfg_path="$(get_config_path)"
 	dir_path="$(dirname "$cfg_path")"
 	mkdir -p "$dir_path"
@@ -334,9 +373,74 @@ handle_config_write() {
 	printf '{"ok":true,"file":"%s","bytes":%d}\n' "$(json_escape "$cfg_path")" "$bytes"
 }
 
+handle_quick_rule_add() {
+	local kind="$1" val="$2" way="$3"
+	if [ -z "$kind" ] || [ -z "$val" ] || [ -z "$way" ]; then
+		printf '{"ok":false,"error":"缺少规则参数 (kind/value/way)"}\n'
+		return 0
+	fi
+	local sid
+	sid="$(uci add yamabiko gw_rule 2>/dev/null)"
+	if [ -z "$sid" ]; then
+		printf '{"ok":false,"error":"无法写入 UCI 规则"}\n'
+		return 0
+	fi
+	uci set "yamabiko.${sid}.enabled=1"
+	uci set "yamabiko.${sid}.kind=${kind}"
+	uci set "yamabiko.${sid}.value=${val}"
+	uci set "yamabiko.${sid}.way=${way}"
+	uci commit yamabiko
+	/etc/init.d/yamabiko render >/dev/null 2>&1 || true
+	if [ -S "$MESH_SOCK" ]; then
+		local cfg_path resp code
+		config_load yamabiko
+		cfg_path="$(get_config_path)"
+		resp="$(curl -sS --max-time 8 --unix-socket "$MESH_SOCK" \
+			-H 'Content-Type: text/plain; charset=utf-8' \
+			-X POST --data-binary "@${cfg_path}" \
+			-w '\n%{http_code}' "http://localhost/config" 2>&1)"
+		code="$(printf '%s\n' "$resp" | tail -n1)"
+		case "$code" in
+			2*)
+				printf '{"ok":true,"reloaded":true,"rule":"%s,%s,%s"}\n' "$(json_escape "$kind")" "$(json_escape "$val")" "$(json_escape "$way")"
+				return 0
+				;;
+		esac
+	fi
+	/etc/init.d/yamabiko restart >/dev/null 2>&1 || true
+	printf '{"ok":true,"reloaded":false,"rule":"%s,%s,%s"}\n' "$(json_escape "$kind")" "$(json_escape "$val")" "$(json_escape "$way")"
+}
+
+url_enc() {
+	printf '%s' "$1" | sed 's/%/%25/g; s/ /%20/g; s/+/%2B/g; s/&/%26/g; s/=/%3D/g; s/#/%23/g; s/?/%3F/g'
+}
+
+sock_http_get() {
+	local path="$1" timeout="${2:-5}"
+	if [ ! -S "$MESH_SOCK" ]; then
+		printf '{"ok":false,"error":"TUN 网关未运行或控制套接字未就绪"}\n'
+		return 0
+	fi
+	local resp code payload
+	resp="$(curl -sS --max-time "$timeout" --unix-socket "$MESH_SOCK" -w '\n%{http_code}' "http://localhost${path}" 2>&1)"
+	code="$(printf '%s\n' "$resp" | tail -n1)"
+	payload="$(printf '%s\n' "$resp" | sed '$d')"
+	case "$code" in
+		2*)
+			case "$payload" in
+				'{'*|'['*) printf '{"ok":true,"data":%s}\n' "$payload" ;;
+				*) printf '{"ok":true,"data":"%s"}\n' "$(json_escape "$payload")" ;;
+			esac
+			;;
+		*)
+			printf '{"ok":false,"http_code":"%s","error":"%s"}\n' "$(json_escape "$code")" "$(json_escape "$payload")"
+			;;
+	esac
+}
+
 case "$1" in
 	list)
-		printf '{"status":{},"restart":{},"restart_render":{},"gateway_status":{},"gateway_switch":{"exit":"str","lane":"str"},"flows":{},"mesh_status":{},"mesh_join":{"line":"str","name":"str"},"mesh_new":{"name":"str"},"mesh_leave":{"shared":"str"},"mesh_ask":{"payload":"str"},"logs":{"lines":0},"check_update":{},"do_update":{},"config_read":{},"config_render":{},"config_write":{"content":"str","restart":0}}\n'
+		printf '{"status":{},"restart":{},"restart_render":{},"gateway_status":{},"gateway_switch":{"exit":"str","lane":"str"},"flows":{},"flows_cut":{"name":"str"},"nodes_probe":{},"route_try":{"host":"str","addr":"str","port":"str","udp":"str","device":"str"},"names_status":{},"names_try":{"name":"str"},"quick_rule_add":{"kind":"str","value":"str","way":"str"},"config_validate":{"content":"str"},"mesh_status":{},"mesh_join":{"line":"str","name":"str"},"mesh_new":{"name":"str"},"mesh_leave":{"shared":"str"},"mesh_ask":{"payload":"str"},"logs":{"lines":0},"check_update":{},"do_update":{},"config_read":{},"config_render":{},"config_write":{"content":"str","restart":0}}\n'
 		;;
 	call)
 		case "$2" in
@@ -358,15 +462,59 @@ case "$1" in
 				collect_gateway_status
 				;;
 			flows)
-				if [ -S "$MESH_SOCK" ]; then
-					fresp="$(curl -sS --max-time 4 --unix-socket "$MESH_SOCK" 'http://localhost/flows' 2>/dev/null || true)"
-					case "$fresp" in
-						'{'*) printf '{"ok":true,"data":%s}\n' "$fresp" ;;
-						*) printf '{"ok":false,"error":"无法读取实时连接"}\n' ;;
-					esac
+				sock_http_get "/flows" 4
+				;;
+			flows_cut)
+				read -r input
+				json_load "$input"
+				json_get_var cname name ""
+				mesh_http_post "/flows/cut?name=$(url_enc "$cname")" ""
+				;;
+			nodes_probe)
+				sock_http_get "/nodes" 12
+				;;
+			route_try)
+				read -r input
+				json_load "$input"
+				json_get_var r_host host ""
+				json_get_var r_addr addr ""
+				json_get_var r_port port ""
+				json_get_var r_udp udp ""
+				json_get_var r_dev device ""
+				qs=""
+				[ -n "$r_host" ] && qs="${qs:+${qs}&}host=$(url_enc "$r_host")"
+				[ -n "$r_addr" ] && qs="${qs:+${qs}&}addr=$(url_enc "$r_addr")"
+				[ -n "$r_port" ] && qs="${qs:+${qs}&}port=$(url_enc "$r_port")"
+				[ -n "$r_udp" ] && qs="${qs:+${qs}&}udp=$(url_enc "$r_udp")"
+				[ -n "$r_dev" ] && qs="${qs:+${qs}&}device=$(url_enc "$r_dev")"
+				sock_http_get "/route/try?${qs}" 5
+				;;
+			names_status)
+				sock_http_get "/names" 5
+				;;
+			names_try)
+				read -r input
+				json_load "$input"
+				json_get_var n_name name ""
+				sock_http_get "/names/try?name=$(url_enc "$n_name")" 5
+				;;
+			quick_rule_add)
+				read -r input
+				json_load "$input"
+				json_get_var q_kind kind ""
+				json_get_var q_val value ""
+				json_get_var q_way way ""
+				handle_quick_rule_add "$q_kind" "$q_val" "$q_way"
+				;;
+			config_validate)
+				input="$(cat)"
+				if command -v jsonfilter >/dev/null 2>&1; then
+					v_content="$(printf '%s' "$input" | jsonfilter -e '@.content' 2>/dev/null)"
 				else
-					printf '{"ok":false,"error":"TUN 网关未运行或控制套接字未就绪"}\n'
+					json_load "$input"
+					json_get_var v_content content ""
 				fi
+				handle_config_validate "$v_content"
 				;;
 			gateway_switch)
 				read -r input
@@ -439,10 +587,16 @@ case "$1" in
 				handle_config_read
 				;;
 			config_write)
-				read -r input
-				json_load "$input"
-				json_get_var content content ""
-				json_get_var restart restart "0"
+				input="$(cat)"
+				if command -v jsonfilter >/dev/null 2>&1; then
+					content="$(printf '%s' "$input" | jsonfilter -e '@.content' 2>/dev/null)"
+					restart="$(printf '%s' "$input" | jsonfilter -e '@.restart' 2>/dev/null)"
+				else
+					json_load "$input"
+					json_get_var content content ""
+					json_get_var restart restart "0"
+				fi
+				[ -n "$restart" ] || restart="0"
 				handle_config_write "$content" "$restart"
 				;;
 		esac

@@ -19,6 +19,12 @@ var callConfigWrite = rpc.declare({
 	params: [ 'content', 'restart' ]
 });
 
+var callConfigValidate = rpc.declare({
+	object: 'luci.yamabiko',
+	method: 'config_validate',
+	params: [ 'content' ]
+});
+
 var SAMPLE_TOML = [
 	'# =============================================================================',
 	'# Yamabiko 完整原生配置文件 (/etc/yamabiko/config.toml)',
@@ -139,6 +145,29 @@ return view.extend({
 			}
 		}, '加载示例模板');
 
+		var validateStatus = E('span', { 'style': 'font-size:12px;margin-left:6px;' }, '');
+
+		var validateBtn = E('button', {
+			'class': 'btn cbi-button',
+			'click': ui.createHandlerFn(this, function() {
+				validateStatus.textContent = '校验中…';
+				validateStatus.style.color = '#90a4ae';
+				return callConfigValidate(editor.value).then(function(res) {
+					if (res && res.ok) {
+						var msg = res.skipped ? '核心未运行，已跳过在线校验' : '✓ 配置校验通过（语法与分流规则有效）';
+						validateStatus.textContent = msg;
+						validateStatus.style.color = '#4caf50';
+						ui.addNotification(null, E('p', msg), 'info');
+					} else {
+						var err = (res && res.error) || '未知配置错误';
+						validateStatus.textContent = '✗ ' + err;
+						validateStatus.style.color = '#ef5350';
+						ui.addNotification(null, E('p', '配置校验未通过：' + err), 'error');
+					}
+				});
+			})
+		}, '校验配置');
+
 		var saveBtn = E('button', {
 			'class': 'btn cbi-button cbi-button-positive',
 			'click': ui.createHandlerFn(this, function() {
@@ -157,26 +186,33 @@ return view.extend({
 			'click': ui.createHandlerFn(this, function() {
 				return callConfigWrite(editor.value, 1).then(function(res) {
 					if (res && res.ok) {
-						ui.addNotification(null, E('p', '已写入 ' + res.file + ' 并重启 Yamabiko 生效'), 'info');
+						validateStatus.textContent = '✓ 已通过校验并重启生效';
+						validateStatus.style.color = '#4caf50';
+						ui.addNotification(null, E('p', '已通过核心校验、写入 ' + res.file + ' 并重启 Yamabiko 生效'), 'info');
 					} else {
-						ui.addNotification(null, E('p', '应用失败: ' + ((res && res.error) || '未知错误')), 'error');
+						var err = (res && res.error) || '未知错误';
+						validateStatus.textContent = '✗ ' + err;
+						validateStatus.style.color = '#ef5350';
+						ui.addNotification(null, E('p', '预校验失败，已中止写入防止断网：' + err), 'error');
 					}
 				});
 			})
-		}, '保存并重启服务');
+		}, '校验并保存重启');
 
 		var cfgFile = (initial && initial.file) || '/etc/yamabiko/config.toml';
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, 'Yamabiko 配置文件 (' + cfgFile + ')'),
 			E('div', { 'class': 'cbi-map-descr' },
-				'全插件唯一主配置文件。在各界面点击「保存并应用」会自动同步写入此文件；你也可以直接在此手动编辑并点「保存并重启服务」直接生效（每次保存自动备份 .bak）。'),
+				'全插件唯一主配置文件。点击「校验并保存重启」前会自动调用核心预校验语法与规则，发现配置错误时直接提示原话并中止写入，防止崩溃断网（每次保存自动备份 .bak）。'),
 			E('div', { 'class': 'cbi-section', 'style': 'padding:14px 16px;' }, [
 				E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;' }, [
 					renderBtn,
 					sampleBtn,
+					validateBtn,
 					saveBtn,
-					saveRestartBtn
+					saveRestartBtn,
+					validateStatus
 				]),
 				editor
 			])

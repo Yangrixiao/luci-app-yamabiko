@@ -7,6 +7,8 @@
 
 var callGatewayStatus = rpc.declare({ object: 'luci.yamabiko', method: 'gateway_status' });
 var callGatewaySwitch = rpc.declare({ object: 'luci.yamabiko', method: 'gateway_switch', params: [ 'exit', 'lane' ] });
+var callNodesProbe = rpc.declare({ object: 'luci.yamabiko', method: 'nodes_probe' });
+var callRouteTry = rpc.declare({ object: 'luci.yamabiko', method: 'route_try', params: [ 'host', 'addr', 'port', 'udp', 'device' ] });
 var callRestartRender = rpc.declare({ object: 'luci.yamabiko', method: 'restart_render' });
 
 function renderBadge(text, bg, fg) {
@@ -200,7 +202,35 @@ function renderHeader(st, nodeNames) {
 	}
 
 	var rightEls = [];
+	var probeResultEl = E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;' });
+
 	if (st.running && nodeNames.length > 0) {
+		rightEls.push(E('button', {
+			'class': 'btn cbi-button',
+			'style': 'margin-right:8px;',
+			'click': ui.createHandlerFn(this, function() {
+				while (probeResultEl.firstChild) probeResultEl.removeChild(probeResultEl.firstChild);
+				probeResultEl.appendChild(renderBadge('正在并行测速全部节点…', '#455a64'));
+				return callNodesProbe().then(function(res) {
+					while (probeResultEl.firstChild) probeResultEl.removeChild(probeResultEl.firstChild);
+					if (res && res.ok && Array.isArray(res.data) && res.data.length) {
+						res.data.sort(function(a, b) {
+							if (a.ok !== b.ok) return a.ok ? -1 : 1;
+							return (a.rtt_ms || 9999) - (b.rtt_ms || 9999);
+						});
+						for (var p = 0; p < res.data.length; p++) {
+							var nd = res.data[p];
+							var bg = !nd.ok ? '#c62828' : (nd.rtt_ms < 120 ? '#2e7d32' : (nd.rtt_ms < 250 ? '#ef6c00' : '#d84315'));
+							var label = nd.name + ': ' + (nd.ok ? (nd.rtt_ms + ' ms') : '不可达');
+							probeResultEl.appendChild(renderBadge(label, bg));
+						}
+					} else {
+						probeResultEl.appendChild(renderBadge('测速失败: ' + ((res && res.error) || '无返回'), '#d32f2f'));
+					}
+				});
+			})
+		}, '全节点测速'));
+
 		var sel = E('select', { 'class': 'cbi-input-select', 'style': 'margin-right:6px;' },
 			nodeNames.map(function(n) {
 				var opt = E('option', { 'value': n }, n);
@@ -225,17 +255,139 @@ function renderHeader(st, nodeNames) {
 		}, '热切换出口'));
 	}
 
-	return E('div', {
-		'class': 'cbi-section',
-		'style': 'padding:12px 16px;margin-bottom:14px;'
-	}, [
+	var boardChildren = [
 		E('div', {
 			'style': 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;'
 		}, [
 			E('div', {}, badges),
-			rightEls.length ? E('div', { 'style': 'display:flex;align-items:center;' }, rightEls) : ''
-		])
-	]);
+			rightEls.length ? E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;' }, rightEls) : ''
+		]),
+		probeResultEl
+	];
+
+	// Lane health & independent hot-switch board
+	var lanes = (st.running && st.detail && Array.isArray(st.detail.lanes)) ? st.detail.lanes : [];
+	if (lanes.length > 0) {
+		var laneCards = lanes.map(function(ln) {
+			var curOn = ln.on || ln.exit || '-';
+			var rtt = (ln.rtt_ms != null && ln.rtt_ms > 0) ? (ln.rtt_ms + ' ms') : '-';
+			var lossPct = (ln.loss != null) ? (Math.round(ln.loss * 100) + '%') : '0%';
+			var dotColor = ln.closed ? '#e53935' : ((ln.loss > 0.05 || (ln.rtt_ms || 0) > 250) ? '#fb8c00' : '#43a047');
+			var lSel = E('select', { 'class': 'cbi-input-select', 'style': 'width:95px;padding:2px 6px;height:28px;font-size:12px;' },
+				nodeNames.map(function(n) {
+					var o = E('option', { 'value': n }, n);
+					if (n === curOn) o.selected = true;
+					return o;
+				})
+			);
+			var lBtn = E('button', {
+				'class': 'btn cbi-button',
+				'style': 'padding:2px 10px;height:28px;font-size:12px;',
+				'click': ui.createHandlerFn(this, function() {
+					var target = lSel.value;
+					return callGatewaySwitch(target, ln.name).then(function(res) {
+						if (res && res.ok) {
+							ui.addNotification(null, E('p', '通道「' + ln.name + '」已无缝热切换至 ' + target), 'info');
+							setTimeout(function() { window.location.reload(); }, 700);
+						} else {
+							ui.addNotification(null, E('p', '通道切换失败: ' + ((res && res.error) || '未知错误')), 'error');
+						}
+					});
+				})
+			}, '切换');
+
+			return E('div', {
+				'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 10px;border:1px solid rgba(128,128,128,0.25);border-radius:8px;font-size:12.5px;'
+			}, [
+				E('span', { 'style': 'display:inline-block;width:8px;height:8px;border-radius:50%;background:' + dotColor + ';' }),
+				E('strong', {}, ln.name),
+				E('span', { 'style': 'opacity:0.75;font-family:monospace;' }, '→ ' + curOn + ' · ' + rtt + ' · 丢包 ' + lossPct),
+				lSel,
+				lBtn
+			]);
+		});
+		boardChildren.push(E('div', {
+			'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid rgba(128,128,128,0.2);'
+		}, [
+			E('span', { 'style': 'font-size:12px;font-weight:600;opacity:0.75;' }, '通道健康与独立热切：')
+		].concat(laneCards)));
+	}
+
+	// Rule tester strip
+	if (st.running) {
+		var testTarget = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'placeholder': '输入域名或 IP，如 openai.com / 10.9.1.1',
+			'style': 'width:240px;'
+		});
+		var testPort = E('input', {
+			'type': 'text',
+			'class': 'cbi-input-text',
+			'placeholder': '端口(可选)',
+			'style': 'width:90px;'
+		});
+		var testProto = E('select', { 'class': 'cbi-input-select', 'style': 'width:80px;' }, [
+			E('option', { 'value': '' }, 'TCP'),
+			E('option', { 'value': '1' }, 'UDP')
+		]);
+		var lanHosts = Array.isArray(st.lan_hosts) ? st.lan_hosts : [];
+		var testDev = E('select', { 'class': 'cbi-input-select', 'style': 'width:155px;' }, [
+			E('option', { 'value': '' }, '任意来源设备')
+		].concat(lanHosts.map(function(h) {
+			return E('option', { 'value': h.ip }, (h.name ? (h.name + ' (' + h.ip + ')') : h.ip));
+		})));
+		var testOut = E('span', { 'style': 'font-size:12.5px;margin-left:6px;' }, '');
+		var runTest = function() {
+			var raw = (testTarget.value || '').trim();
+			var port = (testPort.value || '').trim();
+			var udp = testProto.value || '';
+			var dev = testDev.value || '';
+			if (!raw && !port && !dev) {
+				testOut.textContent = '请输入要测试的域名、IP、端口或设备';
+				testOut.style.color = '#fb8c00';
+				return;
+			}
+			var isIp = /^[0-9.]+$/.test(raw) || raw.indexOf(':') !== -1;
+			var host = isIp ? '' : raw;
+			var addr = isIp ? raw : '';
+			testOut.textContent = '测试中…';
+			testOut.style.color = '#90a4ae';
+			return callRouteTry(host, addr, port, udp, dev).then(function(res) {
+				if (res && res.ok && res.data) {
+					var d = res.data;
+					var parts = [ '动作: ' + (d.way || '-') ];
+					if (d.exit) parts.push('出口: ' + d.exit);
+					if (d.by) parts.push('命中: ' + d.by);
+					if (d.problem) parts.push('提示: ' + d.problem);
+					testOut.textContent = '✓ ' + parts.join(' · ');
+					testOut.style.color = d.way === 'block' ? '#ef5350' : (d.way === 'direct' ? '#42a5f5' : '#4caf50');
+				} else {
+					testOut.textContent = '✗ 测试失败: ' + ((res && res.error) || '未知错误');
+					testOut.style.color = '#ef5350';
+				}
+			});
+		};
+		testTarget.addEventListener('keydown', function(ev) {
+			if (ev.key === 'Enter') { ev.preventDefault(); runTest(); }
+		});
+		boardChildren.push(E('div', {
+			'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid rgba(128,128,128,0.2);'
+		}, [
+			E('span', { 'style': 'font-size:12px;font-weight:600;opacity:0.75;' }, '分流规则测试：'),
+			testTarget,
+			testPort,
+			testProto,
+			testDev,
+			E('button', { 'class': 'btn cbi-button cbi-button-action', 'click': ui.createHandlerFn(this, runTest) }, '测试命中'),
+			testOut
+		]));
+	}
+
+	return E('div', {
+		'class': 'cbi-section',
+		'style': 'padding:12px 16px;margin-bottom:14px;'
+	}, boardChildren);
 }
 
 return view.extend({
