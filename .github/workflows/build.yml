@@ -83,6 +83,7 @@ jobs:
       - name: Build .apk (OpenWrt 25.12+ / SNAPSHOT)
         run: |
           docker run --rm -v "$PWD:/work" -w /work \
+            -e VERSION="${VERSION}" \
             -e CORE_VERSION="${CORE_VER}" \
             -e YAMABIKO_X64="core-bins/yamabiko-amd64" \
             -e YAMABIKO_ARM64="core-bins/yamabiko-arm64" \
