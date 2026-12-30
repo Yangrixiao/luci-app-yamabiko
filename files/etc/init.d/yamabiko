@@ -371,9 +371,9 @@ render() {
 		config_get server "$sec" server ""
 		config_get password "$sec" password ""
 		config_get query "$sec" query ""
-		config_get n_look "$sec" look ""
-		config_get n_look_name "$sec" look_name ""
-		config_get n_obfs "$sec" obfs "1"
+		config_get n_look "$sec" look "$look"
+		config_get n_look_name "$sec" look_name "$look_name"
+		config_get n_obfs "$sec" obfs "$obfs"
 		config_get n_via "$sec" via ""
 		[ -n "$server" ] && [ -n "$password" ] || return 0
 		safe="$(printf '%s' "$name" | tr -cd 'A-Za-z0-9_.-')"
@@ -476,7 +476,7 @@ render() {
 		printf '%spaths        = %s                    # 并发路径数（多路径选优与抗丢包）\n' "$pfx" "${paths:-4}"
 		if [ "$look" = "quic" ]; then
 			printf '%slook         = "quic"               # Chrome QUIC Initial 伪装\n' "$pfx"
-			printf '%slook-name    = "%s"\n' "$pfx" "$look_name"
+			[ -n "$look_name" ] && printf '%slook-name    = "%s"\n' "$pfx" "$look_name" || printf '# look-name  = ""                   # 留空自动从内置 16 个 QUIC 站点轮换防阻断\n'
 		else
 			printf '# look       = "quic"               # 可选：Chrome QUIC Initial 伪装（需关闭 obfs）\n'
 			printf '# look-name  = ""                   # v313.33+ 留空自动从 16 个站点挑选并防 SNI 阻断\n'
