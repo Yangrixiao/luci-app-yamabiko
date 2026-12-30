@@ -119,14 +119,15 @@ function addQuickRule(kind, value, way) {
 	});
 }
 
-function openQuickRuleModal(targetName, targetAddr, wayChoices) {
-	var defaultKind = targetName ? 'suffix' : 'cidr';
+function openQuickRuleModal(targetName, targetAddr, wayChoices, preferKind) {
 	var rawIp = stripPort(targetAddr);
-	var defaultVal = targetName ? targetName : (rawIp ? (rawIp.indexOf(':') !== -1 ? rawIp + '/128' : rawIp + '/32') : '');
+	var ipCidr = rawIp ? (rawIp.indexOf(':') !== -1 ? rawIp + '/128' : rawIp + '/32') : '';
+	var defaultKind = preferKind || (targetName ? 'suffix' : 'cidr');
+	var defaultVal = (defaultKind === 'cidr') ? (ipCidr || targetName || '') : (targetName || ipCidr || '');
 
 	var kindSel = E('select', { 'class': 'cbi-input-select', 'style': 'width:100%;margin:6px 0;' }, [
 		E('option', { 'value': 'suffix', 'selected': defaultKind === 'suffix' ? 'selected' : null }, 'suffix（域名后缀）'),
-		E('option', { 'value': 'domain', 'selected': null }, 'domain（精确域名）'),
+		E('option', { 'value': 'domain', 'selected': defaultKind === 'domain' ? 'selected' : null }, 'domain（精确域名）'),
 		E('option', { 'value': 'cidr', 'selected': defaultKind === 'cidr' ? 'selected' : null }, 'cidr（目标 IP/网段）')
 	]);
 	var valInput = E('input', { 'type': 'text', 'class': 'cbi-input-text', 'value': defaultVal, 'style': 'width:100%;margin:6px 0;' });
@@ -134,13 +135,32 @@ function openQuickRuleModal(targetName, targetAddr, wayChoices) {
 		wayChoices.map(function(c) { return E('option', { 'value': c.v }, c.l); })
 	);
 
-	ui.showModal('快捷添加分流规则', [
-		E('p', {}, '规则会写入 UCI 并立即热重载至正在运行的 Yamabiko：'),
+	var quickPickRow = [];
+	if (targetName && ipCidr) {
+		quickPickRow = [
+			E('div', { 'style': 'display:flex;gap:8px;margin-bottom:8px;' }, [
+				E('button', {
+					'class': 'btn cbi-button',
+					'style': 'font-size:12px;padding:3px 10px;',
+					'click': function() { kindSel.value = 'suffix'; valInput.value = targetName; }
+				}, '使用域名: ' + targetName),
+				E('button', {
+					'class': 'btn cbi-button',
+					'style': 'font-size:12px;padding:3px 10px;',
+					'click': function() { kindSel.value = 'cidr'; valInput.value = ipCidr; }
+				}, '使用 IP: ' + ipCidr)
+			])
+		];
+	}
+
+	ui.showModal('设置分流规则', [
+		E('p', {}, '选择匹配网址或 IP 以及动作，确定后立即写入 UCI 并热重载生效：')
+	].concat(quickPickRow).concat([
 		E('label', { 'style': 'font-size:12px;opacity:0.8;' }, '规则类型'),
 		kindSel,
-		E('label', { 'style': 'font-size:12px;opacity:0.8;' }, '匹配值'),
+		E('label', { 'style': 'font-size:12px;opacity:0.8;' }, '匹配网址 / IP'),
 		valInput,
-		E('label', { 'style': 'font-size:12px;opacity:0.8;' }, '动作 / 出口 / 通道'),
+		E('label', { 'style': 'font-size:12px;opacity:0.8;' }, '分流动作 / 通道 / 节点'),
 		waySel,
 		E('div', { 'class': 'right', 'style': 'margin-top:12px;' }, [
 			E('button', { 'class': 'btn cbi-button', 'style': 'margin-right:8px;', 'click': ui.hideModal }, '取消'),
@@ -155,7 +175,7 @@ function openQuickRuleModal(targetName, targetAddr, wayChoices) {
 				}
 			}, '添加并生效')
 		])
-	]);
+	]));
 }
 
 return view.extend({
@@ -285,12 +305,33 @@ return view.extend({
 			for (var j = 0; j < filtered.length && j < 200; j++) {
 				(function(item) {
 					var targetNodes = [];
-					if (item.name && item.addr) {
-						targetNodes.push(E('div', { 'style': 'font-weight:600;' }, item.name));
-						targetNodes.push(E('div', { 'style': 'font-size:11px;opacity:0.65;' }, item.addr));
-					} else {
-						targetNodes.push(E('div', {}, item.name || item.addr || '-'));
+					if (item.name) {
+						targetNodes.push(E('div', {}, [
+							E('a', {
+								'href': '#',
+								'title': '点击为该域名设置分流规则',
+								'style': 'font-weight:600;color:inherit;text-decoration:underline dotted;cursor:pointer;',
+								'click': function(ev) {
+									ev.preventDefault();
+									openQuickRuleModal(item.name, item.addr, wayChoices, 'suffix');
+								}
+							}, item.name)
+						]));
 					}
+					if (item.addr) {
+						targetNodes.push(E('div', {}, [
+							E('a', {
+								'href': '#',
+								'title': '点击为该 IP 设置分流规则',
+								'style': (item.name ? 'font-size:11px;opacity:0.72;' : 'font-weight:600;') + 'color:inherit;text-decoration:underline dotted;cursor:pointer;',
+								'click': function(ev) {
+									ev.preventDefault();
+									openQuickRuleModal(item.name, item.addr, wayChoices, 'cidr');
+								}
+							}, item.addr)
+						]));
+					}
+					if (!targetNodes.length) targetNodes.push(E('div', {}, '-'));
 
 					var exitCell = [
 						renderBadge(item.ex === 'direct' ? '直连' : item.ex, item.ex === 'direct' ? '#607d8b' : '#1565c0')
