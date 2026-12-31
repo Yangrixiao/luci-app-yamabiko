@@ -458,8 +458,8 @@ return view.extend({
 					])
 				])
 			]),
-			E('div', { 'class': 'cbi-section', 'style': 'padding:10px 14px;' }, [
-				E('table', { 'class': 'table cbi-section-table' }, [
+			E('div', { 'class': 'cbi-section', 'style': 'padding:0;overflow-x:auto;' }, [
+				E('table', { 'class': 'table cbi-section-table', 'style': 'width:100%;margin:0;border:0;' }, [
 					E('thead', {}, [
 						E('tr', { 'class': 'tr table-titles' }, [
 							E('th', { 'class': 'th' }, '协议'),
@@ -530,9 +530,9 @@ return view.extend({
 		}
 
 		var devicesPane = E('div', { 'style': 'display:none;' }, [
-			E('div', { 'class': 'cbi-section', 'style': 'padding:12px 16px;' }, [
-				E('p', { 'style': 'margin-top:0;opacity:0.8;' }, '基于路由器 DHCP/ARP 在线设备列表，一键生成 v313.70 原生 device 分流规则（例如指定游戏机/电视走特定低延迟节点，或临时拦截某设备）。如需删除已有设备规则，请在「TUN 网关 → 分流规则」中移除。'),
-				E('table', { 'class': 'table cbi-section-table' }, [
+			E('div', { 'class': 'cbi-section', 'style': 'padding:0;overflow-x:auto;' }, [
+				E('p', { 'style': 'margin:12px 16px;opacity:0.8;' }, '基于路由器 DHCP/ARP 在线设备列表，一键生成 v313.70 原生 device 分流规则（例如指定游戏机/电视走特定低延迟节点，或临时拦截某设备）。如需删除已有设备规则，请在「TUN 网关 → 分流规则」中移除。'),
+				E('table', { 'class': 'table cbi-section-table', 'style': 'width:100%;margin:0;border:0;' }, [
 					E('thead', {}, [
 						E('tr', { 'class': 'tr table-titles' }, [
 							E('th', { 'class': 'th' }, '设备主机名'),
@@ -641,8 +641,8 @@ return view.extend({
 					E('button', { 'class': 'btn cbi-button', 'click': refreshNamesNow }, '刷新记录')
 				])
 			]),
-			E('div', { 'class': 'cbi-section', 'style': 'padding:10px 14px;' }, [
-				E('table', { 'class': 'table cbi-section-table' }, [
+			E('div', { 'class': 'cbi-section', 'style': 'padding:0;overflow-x:auto;' }, [
+				E('table', { 'class': 'table cbi-section-table', 'style': 'width:100%;margin:0;border:0;' }, [
 					E('thead', {}, [
 						E('tr', { 'class': 'tr table-titles' }, [
 							E('th', { 'class': 'th' }, '域名'),
