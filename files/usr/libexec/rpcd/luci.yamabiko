@@ -411,6 +411,30 @@ handle_quick_rule_add() {
 	printf '{"ok":true,"reloaded":false,"rule":"%s,%s,%s"}\n' "$(json_escape "$kind")" "$(json_escape "$val")" "$(json_escape "$way")"
 }
 
+handle_fetch_url() {
+	local url="$1"
+	case "$url" in
+		http://*|https://*) ;;
+		*)
+			printf '{"ok":false,"error":"仅支持 http:// 或 https:// 链接"}\n'
+			return 0
+			;;
+	esac
+	local tmp="/tmp/yamabiko_fetch_$$.tmp"
+	if ! curl -fsSL --max-time 15 --max-filesize 524288 -o "$tmp" "$url" 2>/dev/null; then
+		rm -f "$tmp"
+		printf '{"ok":false,"error":"拉取链接失败（请检查网络连通性或 URL 是否有效）"}\n'
+		return 0
+	fi
+	local content
+	content="$(cat "$tmp" 2>/dev/null)"
+	rm -f "$tmp"
+	json_init
+	json_add_boolean "ok" 1
+	json_add_string "content" "$content"
+	json_dump
+}
+
 url_enc() {
 	printf '%s' "$1" | sed 's/%/%25/g; s/ /%20/g; s/+/%2B/g; s/&/%26/g; s/=/%3D/g; s/#/%23/g; s/?/%3F/g'
 }
@@ -440,7 +464,7 @@ sock_http_get() {
 
 case "$1" in
 	list)
-		printf '{"status":{},"restart":{},"restart_render":{},"gateway_status":{},"gateway_switch":{"exit":"str","lane":"str"},"flows":{},"flows_cut":{"name":"str"},"nodes_probe":{},"route_try":{"host":"str","addr":"str","port":"str","udp":"str","device":"str"},"names_status":{},"names_try":{"name":"str"},"quick_rule_add":{"kind":"str","value":"str","way":"str"},"config_validate":{"content":"str"},"mesh_status":{},"mesh_join":{"line":"str","name":"str"},"mesh_new":{"name":"str"},"mesh_leave":{"shared":"str"},"mesh_ask":{"payload":"str"},"logs":{"lines":0},"check_update":{},"do_update":{},"config_read":{},"config_render":{},"config_write":{"content":"str","restart":0}}\n'
+		printf '{"status":{},"restart":{},"restart_render":{},"gateway_status":{},"gateway_switch":{"exit":"str","lane":"str"},"flows":{},"flows_cut":{"name":"str"},"nodes_probe":{},"route_try":{"host":"str","addr":"str","port":"str","udp":"str","device":"str"},"names_status":{},"names_try":{"name":"str"},"quick_rule_add":{"kind":"str","value":"str","way":"str"},"config_validate":{"content":"str"},"fetch_url":{"url":"str"},"mesh_status":{},"mesh_join":{"line":"str","name":"str"},"mesh_new":{"name":"str"},"mesh_leave":{"shared":"str"},"mesh_ask":{"payload":"str"},"logs":{"lines":0},"check_update":{},"do_update":{},"config_read":{},"config_render":{},"config_write":{"content":"str","restart":0}}\n'
 		;;
 	call)
 		case "$2" in
@@ -515,6 +539,16 @@ case "$1" in
 					json_get_var v_content content ""
 				fi
 				handle_config_validate "$v_content"
+				;;
+			fetch_url)
+				input="$(cat)"
+				if command -v jsonfilter >/dev/null 2>&1; then
+					f_url="$(printf '%s' "$input" | jsonfilter -e '@.url' 2>/dev/null)"
+				else
+					json_load "$input"
+					json_get_var f_url url ""
+				fi
+				handle_fetch_url "$f_url"
 				;;
 			gateway_switch)
 				read -r input

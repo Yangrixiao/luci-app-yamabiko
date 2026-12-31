@@ -25,6 +25,12 @@ var callConfigValidate = rpc.declare({
 	params: [ 'content' ]
 });
 
+var callFetchUrl = rpc.declare({
+	object: 'luci.yamabiko',
+	method: 'fetch_url',
+	params: [ 'url' ]
+});
+
 var SAMPLE_TOML = [
 	'# =============================================================================',
 	'# Yamabiko 完整原生配置文件 (/etc/yamabiko/config.toml)',
@@ -145,6 +151,44 @@ return view.extend({
 			}
 		}, '加载示例模板');
 
+		var urlLoadBtn = E('button', {
+			'class': 'btn cbi-button',
+			'click': function() {
+				var urlInput = E('input', {
+					'type': 'text',
+					'class': 'cbi-input-text',
+					'placeholder': 'https://raw.githubusercontent.com/.../config.toml',
+					'style': 'width:100%;box-sizing:border-box;margin:8px 0;'
+				});
+				var tip = E('div', { 'style': 'font-size:12px;opacity:0.8;' }, '');
+				ui.showModal('从 URL 载入配置文件', [
+					E('p', {}, '填写远程 config.toml 的 HTTP(S) 链接，拉取后载入到下方编辑区（需点击「校验并保存重启」才会应用）：'),
+					urlInput,
+					tip,
+					E('div', { 'class': 'right', 'style': 'margin-top:10px;' }, [
+						E('button', { 'class': 'btn cbi-button', 'style': 'margin-right:8px;', 'click': ui.hideModal }, '取消'),
+						E('button', {
+							'class': 'btn cbi-button cbi-button-positive',
+							'click': function() {
+								var u = (urlInput.value || '').trim();
+								if (!u) return;
+								tip.textContent = '正在拉取配置…';
+								return callFetchUrl(u).then(function(res) {
+									if (res && res.ok && res.content) {
+										editor.value = res.content;
+										ui.hideModal();
+										ui.addNotification(null, E('p', '已从 URL 载入配置到编辑区，请核对后点击「校验并保存重启」生效'), 'info');
+									} else {
+										tip.textContent = '拉取失败: ' + ((res && res.error) || '内容为空');
+									}
+								});
+							}
+						}, '拉取载入')
+					])
+				]);
+			}
+		}, '从 URL 载入配置');
+
 		var validateStatus = E('span', { 'style': 'font-size:12px;margin-left:6px;' }, '');
 
 		var validateBtn = E('button', {
@@ -209,6 +253,7 @@ return view.extend({
 				E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;' }, [
 					renderBtn,
 					sampleBtn,
+					urlLoadBtn,
 					validateBtn,
 					saveBtn,
 					saveRestartBtn,

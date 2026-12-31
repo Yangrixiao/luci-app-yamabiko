@@ -10,7 +10,7 @@
 		"write": {
 			"uci": [ "yamabiko" ],
 			"ubus": {
-				"luci.yamabiko": [ "restart", "restart_render", "gateway_switch", "flows_cut", "quick_rule_add", "config_validate", "mesh_join", "mesh_new", "mesh_leave", "mesh_ask", "do_update", "config_render", "config_write" ]
+				"luci.yamabiko": [ "restart", "restart_render", "gateway_switch", "flows_cut", "quick_rule_add", "config_validate", "fetch_url", "mesh_join", "mesh_new", "mesh_leave", "mesh_ask", "do_update", "config_render", "config_write" ]
 			}
 		}
 	}

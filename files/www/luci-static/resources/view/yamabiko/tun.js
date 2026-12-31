@@ -9,7 +9,19 @@ var callGatewayStatus = rpc.declare({ object: 'luci.yamabiko', method: 'gateway_
 var callGatewaySwitch = rpc.declare({ object: 'luci.yamabiko', method: 'gateway_switch', params: [ 'exit', 'lane' ] });
 var callNodesProbe = rpc.declare({ object: 'luci.yamabiko', method: 'nodes_probe' });
 var callRouteTry = rpc.declare({ object: 'luci.yamabiko', method: 'route_try', params: [ 'host', 'addr', 'port', 'udp', 'device' ] });
+var callFetchUrl = rpc.declare({ object: 'luci.yamabiko', method: 'fetch_url', params: [ 'url' ] });
 var callRestartRender = rpc.declare({ object: 'luci.yamabiko', method: 'restart_render' });
+
+var DEFAULT_RECOMMENDED_RULES = [
+	{ kind: 'cidr',   value: '192.168.0.0/16', way: 'block' },
+	{ kind: 'cidr',   value: '172.16.0.0/12',  way: 'block' },
+	{ kind: 'suffix', value: 'mcdn.bilivideo.cn',  way: 'block' },
+	{ kind: 'suffix', value: 'mcdn.bilivideo.com', way: 'block' },
+	{ kind: 'list',   value: 'https://raw.githubusercontent.com/privacy-protection-tools/anti-AD/master/discretion/pcdn.txt', way: 'block' },
+	{ kind: 'list',   value: 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ads-all.list', way: 'block' },
+	{ kind: 'list',   value: 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/microsoft@cn.list', way: 'direct' },
+	{ kind: 'list',   value: 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple@cn.list', way: 'direct' }
+];
 
 function renderBadge(text, bg, fg) {
 	return E('span', {
@@ -104,6 +116,98 @@ function openImportLinksModal() {
 			}, '解析并导入')
 		])
 	]);
+}
+
+function openImportUrlModal() {
+	var urlInput = E('input', {
+		'type': 'text',
+		'class': 'cbi-input-text',
+		'placeholder': 'https://example.com/sub.txt 或远程 config.toml 链接',
+		'style': 'width:100%;box-sizing:border-box;margin:8px 0;'
+	});
+	var statusEl = E('div', { 'style': 'font-size:12px;margin-top:4px;opacity:0.8;' }, '');
+	ui.showModal('从 URL 导入节点 / 订阅', [
+		E('p', {}, '填写包含 tsubasa:// 节点链接的 URL（支持纯文本、Base64 订阅或远程 config.toml 文件，路由器端自动拉取解析）：'),
+		urlInput,
+		statusEl,
+		E('div', { 'class': 'right', 'style': 'margin-top:10px;' }, [
+			E('button', { 'class': 'btn cbi-button', 'style': 'margin-right:8px;', 'click': ui.hideModal }, '取消'),
+			E('button', {
+				'class': 'btn cbi-button cbi-button-positive',
+				'click': function() {
+					var u = (urlInput.value || '').trim();
+					if (!u) return;
+					statusEl.textContent = '正在拉取 URL…';
+					return callFetchUrl(u).then(function(res) {
+						if (!res || !res.ok || !res.content) {
+							statusEl.textContent = '拉取失败: ' + ((res && res.error) || '内容为空');
+							return;
+						}
+						var raw = res.content;
+						if (raw.indexOf('tsubasa://') === -1) {
+							try {
+								var dec = window.atob(raw.replace(/\s+/g, ''));
+								if (dec.indexOf('tsubasa://') !== -1) raw = dec;
+							} catch (e) {}
+						}
+						var matches = raw.match(/tsubasa:\/\/[^\s"'<>]+/g) || [];
+						var existing = {};
+						var gws = uci.sections('yamabiko', 'gw_node');
+						for (var g = 0; g < gws.length; g++) existing[gws[g].name || ''] = true;
+						var added = 0;
+						for (var i = 0; i < matches.length; i++) {
+							var parsed = parseTsubasaUri(matches[i]);
+							if (!parsed || existing[parsed.name]) continue;
+							existing[parsed.name] = true;
+							var sid = uci.add('yamabiko', 'gw_node');
+							uci.set('yamabiko', sid, 'enabled', '1');
+							uci.set('yamabiko', sid, 'name', parsed.name);
+							uci.set('yamabiko', sid, 'server', parsed.server);
+							uci.set('yamabiko', sid, 'password', parsed.password);
+							if (parsed.query) uci.set('yamabiko', sid, 'query', parsed.query);
+							added++;
+						}
+						if (!added) {
+							statusEl.textContent = matches.length ? '链接中的所有节点均已存在' : '未在返回内容中解析到有效的 tsubasa:// 节点链接';
+							return;
+						}
+						return uci.save().then(function() {
+							ui.hideModal();
+							ui.addNotification(null, E('p', '已从 URL 导入 ' + added + ' 个节点，请点击底部「保存并应用」生效'), 'info');
+							window.location.reload();
+						});
+					});
+				}
+			}, '拉取并导入')
+		])
+	]);
+}
+
+function loadDefaultRulesPreset() {
+	var existing = {};
+	var cur = uci.sections('yamabiko', 'gw_rule');
+	for (var i = 0; i < cur.length; i++) {
+		existing[(cur[i].kind || '') + '|' + (cur[i].value || '')] = true;
+	}
+	var added = 0;
+	for (var j = 0; j < DEFAULT_RECOMMENDED_RULES.length; j++) {
+		var r = DEFAULT_RECOMMENDED_RULES[j];
+		if (existing[r.kind + '|' + r.value]) continue;
+		var sid = uci.add('yamabiko', 'gw_rule');
+		uci.set('yamabiko', sid, 'enabled', '1');
+		uci.set('yamabiko', sid, 'kind', r.kind);
+		uci.set('yamabiko', sid, 'value', r.value);
+		uci.set('yamabiko', sid, 'way', r.way);
+		added++;
+	}
+	if (!added) {
+		ui.addNotification(null, E('p', '推荐默认规则均已存在，无需重复导入'), 'info');
+		return;
+	}
+	return uci.save().then(function() {
+		ui.addNotification(null, E('p', '已载入 ' + added + ' 条推荐默认分流规则（去广告 / PCDN 拦截 / 微软苹果国内直连），请点击「保存并应用」生效'), 'info');
+		window.location.reload();
+	});
 }
 
 function importFromSocksInstances() {
@@ -337,20 +441,21 @@ return view.extend({
 				if (initSort.indexOf(nodeNames[i]) === -1) initSort.push(nodeNames[i]);
 			}
 
-			var choices = this.transformChoices();
-			var widget = new ui.Dropdown(saved, choices, {
+			var choices = (typeof this.transformChoices === 'function' && this.transformChoices()) || {};
+			var ddOpts = {
 				id: this.cbid(section_id),
 				sort: initSort,
 				multiple: true,
 				optional: true,
-				select_placeholder: this.placeholder,
+				select_placeholder: this.placeholder || '请先在下方节点列表添加节点',
 				display_items: this.display_size || 10,
 				dropdown_items: -1,
-				validate: (typeof this.getValidator === 'function')
-					? this.getValidator(section_id)
-					: (typeof this.validate === 'function' ? L.bind(this.validate, this, section_id) : null),
 				disabled: (this.readonly != null) ? this.readonly : this.map.readonly
-			});
+			};
+			if (typeof this.getValidator === 'function') {
+				ddOpts.validate = this.getValidator(section_id);
+			}
+			var widget = new ui.Dropdown(saved, choices, ddOpts);
 
 			var el = widget.render();
 			el.addEventListener('cbi-dropdown-change', function() {
@@ -423,6 +528,7 @@ return view.extend({
 		s.renderSectionAdd = function(extra_class) {
 			var el = origNodeAdd.call(this, extra_class);
 			el.appendChild(E('button', { 'class': 'btn cbi-button cbi-button-positive', 'style': 'margin-left:8px;', 'click': ui.createHandlerFn(this, openImportLinksModal) }, '粘贴 tsubasa:// 链接导入节点'));
+			el.appendChild(E('button', { 'class': 'btn cbi-button cbi-button-action', 'style': 'margin-left:8px;', 'click': ui.createHandlerFn(this, openImportUrlModal) }, '从 URL 导入节点'));
 			el.appendChild(E('button', { 'class': 'btn cbi-button', 'style': 'margin-left:8px;', 'click': ui.createHandlerFn(this, importFromSocksInstances) }, '从 SOCKS5 实例导入节点'));
 			return el;
 		};
@@ -532,6 +638,7 @@ return view.extend({
 			el.style.alignItems = 'center';
 			el.style.gap = '8px';
 			el.appendChild(E('button', { 'class': 'btn cbi-button cbi-button-positive', 'click': ui.createHandlerFn(this, openImportRulesModal) }, '批量导入分流规则'));
+			el.appendChild(E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, loadDefaultRulesPreset) }, '载入默认推荐规则'));
 			if (gwStatus.running) {
 				var testTarget = E('input', {
 					'type': 'text',
