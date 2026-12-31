@@ -274,6 +274,25 @@ table inet ${NFT_ACL_TABLE} {
 EOF
 }
 
+detect_wan_dns() {
+	local f="" out="" seen=" " ns
+	for f in /tmp/resolv.conf.d/resolv.conf.auto /tmp/resolv.conf.auto; do
+		[ -r "$f" ] || continue
+		while read -r key ns _; do
+			[ "$key" = "nameserver" ] || continue
+			case "$ns" in
+				127.*|0.*|::1|*:*) continue ;;
+				*[!0-9.]*) continue ;;
+			esac
+			case "$seen" in *" ${ns} "*) continue ;; esac
+			seen="${seen}${ns} "
+			out="${out:+${out},}${ns}"
+		done < "$f"
+		[ -n "$out" ] && break
+	done
+	printf '%s' "$out"
+}
+
 format_toml_array() {
 	local raw="$1"
 	local out="" item
@@ -352,7 +371,18 @@ render() {
 	[ -n "$tun_addr" ] || tun_addr="10.9.99.2/24"
 	[ -n "$ipv6" ] || ipv6="block"
 	[ -n "$dns" ] || dns="1.1.1.1,8.8.8.8"
-	[ -n "$domestic_dns" ] || domestic_dns="223.5.5.5,119.29.29.29"
+	local domestic_dns_note=""
+	if [ -z "$domestic_dns" ] || [ "$domestic_dns" = "auto" ]; then
+		local wan_dns
+		wan_dns="$(detect_wan_dns)"
+		if [ -n "$wan_dns" ]; then
+			domestic_dns="$wan_dns"
+			domestic_dns_note="  # 自动获取自 WAN 口 DNS"
+		else
+			domestic_dns="223.5.5.5,119.29.29.29"
+			domestic_dns_note="  # WAN DNS 未就绪，已回落默认"
+		fi
+	fi
 
 	GW_ACL_IPS=""
 	_r_acl_ip() { [ -n "$1" ] && GW_ACL_IPS="${GW_ACL_IPS:+${GW_ACL_IPS},}$1"; }
@@ -573,7 +603,7 @@ render() {
 		printf '%senabled     = true\n' "$pfx"
 		printf '%sauto        = %s                  # 未命中规则的域名通过 ECS 探测自动分流\n' "$pfx" "$([ "$auto_probe" = "1" ] && echo true || echo false)"
 		printf '%sremember    = true                  # 持久化记忆探测结果\n' "$pfx"
-		printf '%sdomestic    = %s\n' "$pfx" "$(format_toml_array "$domestic_dns")"
+		printf '%sdomestic    = %s%s\n' "$pfx" "$(format_toml_array "$domestic_dns")" "$domestic_dns_note"
 		printf '%sprobe       = ["8.8.8.8", "8.8.4.4"]\n' "$pfx"
 		printf '%sserve-stale = "1h"                  # 过期缓存先返回再后台刷新\n\n' "$pfx"
 

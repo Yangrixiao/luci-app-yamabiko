@@ -303,7 +303,12 @@ return view.extend({
 		o = s.taboption('basic', form.ListValue, 'ipv6', 'IPv6 策略');
 		o.value('block', '阻止泄露（推荐，回落 IPv4）'); o.value('direct', '直连物理口'); o.value('tunnel', '走隧道（需在 TUN 内网地址附带 IPv6，如 10.9.99.2/24,fd09::2/64）'); o.default = 'block';
 		o = s.taboption('basic', form.Value, 'dns', '境外 DNS'); o.default = '1.1.1.1,8.8.8.8'; o.rmempty = true;
-		o = s.taboption('basic', form.Value, 'domestic_dns', '国内直连 DNS'); o.default = '223.5.5.5,119.29.29.29'; o.rmempty = true;
+		o = s.taboption('basic', form.Value, 'domestic_dns', '国内直连 DNS');
+		o.value('auto', '自动使用 WAN 口 DNS（推荐，跟随拨号获取）');
+		o.value('223.5.5.5,119.29.29.29', '阿里 + 腾讯 DNS (223.5.5.5,119.29.29.29)');
+		o.default = 'auto';
+		o.placeholder = '填 auto 自动读取 WAN DNS，或手动填写多个 IP（逗号分隔）';
+		o.rmempty = true;
 		o = s.taboption('basic', form.Value, 'direct', '额外直连网段'); o.placeholder = '如: 100.64.0.0/10'; o.rmempty = true;
 
 		o = s.taboption('failover', form.Flag, 'auto_switch', '启用自动故障切换与择优');
