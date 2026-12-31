@@ -348,7 +348,9 @@ return view.extend({
 				select_placeholder: this.placeholder,
 				display_items: this.display_size || 10,
 				dropdown_items: -1,
-				validate: this.getValidator(section_id),
+				validate: (typeof this.getValidator === 'function')
+					? this.getValidator(section_id)
+					: (typeof this.validate === 'function' ? L.bind(this.validate, this, section_id) : null),
 				disabled: (this.readonly != null) ? this.readonly : this.map.readonly
 			});
 
