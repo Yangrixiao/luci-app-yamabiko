@@ -107,21 +107,8 @@ yamabiko_native_openwrt_gw() {
 	yamabiko_ver_ge 313 43
 }
 
-iptables_gateway_usable() {
-	command -v iptables >/dev/null 2>&1 || return 1
-	iptables -w -m conntrack -h >/dev/null 2>&1 || return 1
-	iptables -w -t nat -S PREROUTING >/dev/null 2>&1 || return 1
-	local kver
-	kver="$(uname -r 2>/dev/null || true)"
-	[ -d /sys/module/xt_conntrack ] || [ -e "/lib/modules/${kver}/xt_conntrack.ko" ] || return 1
-	[ -d /sys/module/iptable_nat ] || [ -e "/lib/modules/${kver}/iptable_nat.ko" ] || return 1
-	return 0
-}
-
 native_gateway_usable() {
-	yamabiko_native_openwrt_gw && return 0
-	iptables_gateway_usable && return 0
-	return 1
+	yamabiko_native_openwrt_gw
 }
 
 setup_gateway_firewall() {

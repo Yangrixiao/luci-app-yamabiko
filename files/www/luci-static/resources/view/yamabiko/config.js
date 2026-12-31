@@ -73,7 +73,7 @@ var SAMPLE_TOML = [
 	'udp   = false',
 	'http3 = false',
 	'',
-	'# [gateway]                         # 需路由器安装 iptables-nft',
+	'# [gateway]                         # v313.43+ 原生支持 OpenWrt fw4 / nftables 透明网关',
 	'# enabled = true',
 	'# lan     = ["10.0.0.0/24"]',
 	'',
