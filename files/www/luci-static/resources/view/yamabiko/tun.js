@@ -284,13 +284,6 @@ return view.extend({
 		o = s.taboption('basic', form.Value, 'active', '默认主出口节点'); o.placeholder = '留空自动选择首个可用节点'; o.rmempty = true;
 		for (var i = 0; i < nodeNames.length; i++) o.value(nodeNames[i], nodeNames[i]);
 		o = s.taboption('basic', form.Value, 'tun_addr', 'TUN 内网地址'); o.default = '10.9.99.2/24'; o.rmempty = false;
-		o = s.taboption('basic', form.Value, 'socks_listen', '附带 SOCKS5 / HTTP 监听');
-		o.value('', '关闭（不监听）');
-		o.value('127.0.0.1:10808', '仅本机 (127.0.0.1:10808)');
-		o.value('0.0.0.0:10808', '局域网共享 (0.0.0.0:10808)');
-		o.placeholder = '留空关闭，或填写 IP:端口（如 0.0.0.0:10808）';
-		o.rmempty = true;
-		o.description = '在 TUN 网关运行的同时额外开启一个 SOCKS5 & HTTP-CONNECT 混合代理端口（写入 socks-listen）。';
 
 		o = s.taboption('basic', form.Value, 'lan', '透明网关服务网段');
 		o.value('', '自动探测所有内网段（默认）');

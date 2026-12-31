@@ -451,11 +451,7 @@ render() {
 		printf 'tun-addr     = "%s"\n' "$tun_addr"
 		printf '# tun-mtu    = 1380                 # 可选：自定义 TUN MTU\n'
 		printf '# mtu        = 1452                 # 可选：外层物理链路 MTU\n'
-		if [ -n "$socks_listen" ]; then
-			printf 'socks-listen = "%s"\n\n' "$socks_listen"
-		else
-			printf '# socks-listen = "127.0.0.1:10808"  # 可选：同时开启 SOCKS5 & HTTP-CONNECT\n\n'
-		fi
+		printf '# socks-listen = "127.0.0.1:10808"  # 仅 mode = "proxy" 生效（SOCKS5/HTTP 请在「SOCKS5 实例」开启）\n\n'
 
 		printf '# ── 节点列表与主出口 ────────────────────────────────────────────────────────\n'
 		if [ "$gw_en" = "1" ]; then
