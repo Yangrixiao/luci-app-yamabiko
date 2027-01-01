@@ -414,6 +414,18 @@ return view.extend({
 		o.placeholder = '填 auto 自动读取 WAN DNS，或手动填写多个 IP（逗号分隔）';
 		o.rmempty = true;
 		o = s.taboption('basic', form.Value, 'direct', '额外直连网段'); o.placeholder = '如: 100.64.0.0/10'; o.rmempty = true;
+		o = s.taboption('basic', form.ListValue, 'ads_level', '原生广告与追踪拦截');
+		o.value('off', '关闭（默认）');
+		o.value('standard', '标准（Standard：网页广告与常见追踪器）');
+		o.value('ultra', '强力（Ultra：额外拦截系统/电视/App 遥测）');
+		o.default = 'off';
+		o.rmempty = false;
+		o.description = 'yamabiko v314.72+ 原生支持，自动经隧道拉取 HaGeZi / AdGuard / anti-AD / EasyList 规则并每日更新，对全屋网关设备生效。';
+		o = s.taboption('basic', form.Value, 'ads_allow', '广告拦截放行白名单');
+		o.depends('ads_level', 'standard');
+		o.depends('ads_level', 'ultra');
+		o.placeholder = '如: example.com, tracker.example.org（逗号分隔，自动含子域名）';
+		o.rmempty = true;
 
 		o = s.taboption('failover', form.Flag, 'auto_switch', '启用自动故障切换与择优');
 		o.default = '0';

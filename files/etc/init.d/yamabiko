@@ -329,6 +329,7 @@ render() {
 	chmod 700 "$base_dir" 2>/dev/null || true
 
 	local active tun_addr mesh_tun domestic ipv6 dns domestic_dns auto_probe direct_cidrs socks_listen gw_lan
+	local ads_level ads_allow
 	local paths transport fec obfs streams_udp look look_name max_rate conn_window
 	local lan_acl_mode lan_acl_gw
 	config_get active gateway active ""
@@ -342,6 +343,8 @@ render() {
 	config_get domestic_dns gateway domestic_dns "223.5.5.5,119.29.29.29"
 	config_get auto_probe gateway auto_probe "1"
 	config_get direct_cidrs gateway direct ""
+	config_get ads_level gateway ads_level "off"
+	config_get ads_allow gateway ads_allow ""
 	config_get paths gateway paths "4"
 	config_get transport gateway transport "udp"
 	config_get fec gateway fec "1"
@@ -603,6 +606,18 @@ render() {
 		printf '%sdomestic    = %s%s\n' "$pfx" "$(format_toml_array "$domestic_dns")" "$domestic_dns_note"
 		printf '%sprobe       = ["8.8.8.8", "8.8.4.4"]\n' "$pfx"
 		printf '%sserve-stale = "1h"                  # 过期缓存先返回再后台刷新\n\n' "$pfx"
+
+		printf '# ── 原生广告与追踪拦截（v314.72+）──────────────────────────────────────────\n'
+		if [ "$gw_en" = "1" ] && yamabiko_ver_ge 314 72 && [ "$ads_level" = "standard" -o "$ads_level" = "ultra" ]; then
+			printf '[ads]\n'
+			printf 'level = "%s"\n' "$ads_level"
+			[ -n "$ads_allow" ] && printf 'allow = %s\n' "$(format_toml_array "$ads_allow")"
+			printf '\n'
+		else
+			printf '# [ads]\n'
+			printf '# level = "standard"                # off | standard | ultra\n'
+			printf '# allow = ["example.com"]\n\n'
+		fi
 
 		printf '# ── 去中心化 Mesh 组网 ──────────────────────────────────────────────────────\n'
 		local m_pfx=""
