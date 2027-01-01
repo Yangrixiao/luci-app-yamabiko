@@ -563,15 +563,29 @@ return view.extend({
 		}
 
 		s = m.section(form.GridSection, 'gw_lane', '分流通道',
-			'将通道名绑定到主出口节点，并可多选备用节点（v313.70+ 原生渲染为多节点数组，支持实时健康查看与独立热切）。');
+			'将通道名绑定到主出口节点，并可多选备用节点（v314.67+ 支持 by:site / by:connection 并发聚合、goes:last 低优先级让路及 country:xx 按国家选优）。');
 		s.addremove = true; s.anonymous = true; s.nodescriptions = true;
 		o = s.option(form.Flag, 'enabled', '启用'); o.default = '1'; o.editable = true; o.rmempty = false;
-		o = s.option(form.Value, 'name', '通道名'); o.placeholder = '如: ai / emby'; o.rmempty = false;
-		o = s.option(form.Value, 'node', '主绑定节点'); o.placeholder = '填写节点名称'; o.rmempty = false;
+		o = s.option(form.Value, 'name', '通道名'); o.placeholder = '如: ai / emby / gdrive'; o.rmempty = false;
+		o = s.option(form.Value, 'node', '主绑定节点'); o.placeholder = '节点名，或 country:jp 等国家匹配'; o.rmempty = false;
 		for (var k = 0; k < nodeNames.length; k++) o.value(nodeNames[k], nodeNames[k]);
-		o = s.option(form.MultiValue, 'fallback_nodes', '备用节点（多选）');
+		o.value('country:jp', 'country:jp（日本最快节点）');
+		o.value('country:us', 'country:us（美国最快节点）');
+		o.value('country:hk', 'country:hk（香港最快节点）');
+		o.value('country:sg', 'country:sg（新加坡最快节点）');
+		o = s.option(form.MultiValue, 'fallback_nodes', '备用 / 聚合节点');
 		o.rmempty = true;
 		for (var k2 = 0; k2 < nodeNames.length; k2++) o.value(nodeNames[k2], nodeNames[k2]);
+		o = s.option(form.ListValue, 'balance', '调度模式');
+		o.value('', '主备择优（默认）');
+		o.value('by:site', '按域名并发 (by:site)');
+		o.value('by:connection', '按连接聚合 (by:connection)');
+		o.default = '';
+		o.rmempty = true;
+		o = s.option(form.Flag, 'goes_last', '低优先级 (goes:last)');
+		o.default = '0';
+		o.editable = true;
+		o.rmempty = false;
 		o = s.option(form.DummyValue, '_lane_status', '实时状态');
 		o.modalonly = false;
 		o.textvalue = function(section_id) {

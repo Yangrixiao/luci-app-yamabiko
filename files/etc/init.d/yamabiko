@@ -425,14 +425,17 @@ render() {
 	config_foreach _r_gw_rule gw_rule
 
 	GW_LANES_LINES=""
-	local lane_multi=0
+	local lane_multi=0 lane_v31467=0
 	yamabiko_ver_ge 313 70 && lane_multi=1
+	yamabiko_ver_ge 314 67 && lane_v31467=1
 	_r_gw_lane() {
-		local sec="$1" en lname lnode fb_opt fb_list=""
+		local sec="$1" en lname lnode fb_opt fb_list="" lbal llast
 		config_get en "$sec" enabled "1"
 		[ "$en" = "1" ] || return 0
 		config_get lname "$sec" name ""
 		config_get lnode "$sec" node ""
+		config_get lbal "$sec" balance ""
+		config_get llast "$sec" goes_last "0"
 		[ -n "$lname" ] && [ -n "$lnode" ] || return 0
 		if [ "$lane_multi" = "1" ]; then
 			config_get fb_opt "$sec" fallback_nodes ""
@@ -440,8 +443,15 @@ render() {
 			config_list_foreach "$sec" fallback_nodes _add_lfb
 			[ -z "$fb_list" ] && fb_list="$(printf '%s' "$fb_opt" | tr ',' ' ')"
 		fi
-		if [ -n "$fb_list" ]; then
-			local arr="\"${lnode}\"" seen=" ${lnode} " cand
+		local mods=""
+		if [ "$lane_v31467" = "1" ]; then
+			case "$lbal" in
+				by:site|by:connection) mods="${mods}\"${lbal}\", " ;;
+			esac
+			[ "$llast" = "1" ] && mods="${mods}\"goes:last\", "
+		fi
+		if [ -n "$fb_list" ] || [ -n "$mods" ]; then
+			local arr="${mods}\"${lnode}\"" seen=" ${lnode} " cand
 			for cand in $fb_list; do
 				case "$seen" in *" ${cand} "*) continue ;; esac
 				seen="${seen}${cand} "
