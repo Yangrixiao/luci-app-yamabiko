@@ -45,7 +45,6 @@ define Package/$(PKG_NAME)/install
 	$(INSTALL_BIN) ./files/etc/init.d/yamabiko $(1)/etc/init.d/yamabiko
 	$(INSTALL_BIN) ./files/etc/uci-defaults/40_luci-yamabiko $(1)/etc/uci-defaults/40_luci-yamabiko
 	$(INSTALL_DATA) ./files/lib/upgrade/keep.d/luci-app-yamabiko $(1)/lib/upgrade/keep.d/luci-app-yamabiko
-	$(INSTALL_BIN) ./files/usr/bin/yamabiko-watchdog $(1)/usr/bin/yamabiko-watchdog
 	$(INSTALL_BIN) ./files/usr/libexec/yamabiko-update $(1)/usr/libexec/yamabiko-update
 	$(INSTALL_BIN) ./files/usr/libexec/rpcd/luci.yamabiko $(1)/usr/libexec/rpcd/luci.yamabiko
 	$(INSTALL_DATA) ./files/usr/share/luci/menu.d/luci-app-yamabiko.json $(1)/usr/share/luci/menu.d/luci-app-yamabiko.json

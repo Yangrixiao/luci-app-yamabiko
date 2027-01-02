@@ -381,7 +381,6 @@ return view.extend({
 		s.addremove = false;
 		s.anonymous = false;
 		s.tab('basic', '基本与默认分流');
-		s.tab('failover', '自动切换');
 		s.tab('transport', '传输与高级');
 
 		o = s.taboption('basic', form.Flag, 'enabled', '启用单实例 TUN 网关'); o.rmempty = false; o.default = '0';
@@ -426,100 +425,6 @@ return view.extend({
 		o.depends('ads_level', 'ultra');
 		o.placeholder = '如: example.com, tracker.example.org（逗号分隔，自动含子域名）';
 		o.rmempty = true;
-
-		o = s.taboption('failover', form.Flag, 'auto_switch', '启用自动故障切换与择优');
-		o.default = '0';
-		o.rmempty = false;
-		o.description = '每分钟巡检主出口与各分流通道；遇到节点掉线、高丢包或高延迟时自动无缝热切换至健康候选节点。';
-
-		o = s.taboption('failover', form.MultiValue, 'auto_switch_nodes', '主出口候选节点（多选）');
-		o.depends('auto_switch', '1');
-		o.rmempty = true;
-		o.display_size = 10;
-		o.description = '按点击先后顺序决定故障切换优先级；留空则默认使用「节点列表」中全部已启用节点。';
-		for (var mIdx = 0; mIdx < nodeNames.length; mIdx++) o.value(nodeNames[mIdx], nodeNames[mIdx]);
-		o.cfgvalue = function(section_id) {
-			var v = uci.get('yamabiko', section_id, 'auto_switch_nodes');
-			if (Array.isArray(v)) return v;
-			return (v || '').trim() ? (v || '').trim().split(/[\s,]+/) : [];
-		};
-		o.renderWidget = function(section_id, option_index, cfgvalue) {
-			var saved = L.toArray(cfgvalue != null ? cfgvalue : this.default).filter(function(x) {
-				return nodeNames.indexOf(x) !== -1;
-			});
-			var ordered = saved.slice();
-			var initSort = saved.slice();
-			for (var i = 0; i < nodeNames.length; i++) {
-				if (initSort.indexOf(nodeNames[i]) === -1) initSort.push(nodeNames[i]);
-			}
-
-			var choices = (typeof this.transformChoices === 'function' && this.transformChoices()) || {};
-			var ddOpts = {
-				id: this.cbid(section_id),
-				sort: initSort,
-				multiple: true,
-				optional: true,
-				select_placeholder: this.placeholder || '请先在下方节点列表添加节点',
-				display_items: this.display_size || 10,
-				dropdown_items: -1,
-				disabled: (this.readonly != null) ? this.readonly : this.map.readonly
-			};
-			if (typeof this.getValidator === 'function') {
-				ddOpts.validate = this.getValidator(section_id);
-			}
-			var widget = new ui.Dropdown(saved, choices, ddOpts);
-
-			var el = widget.render();
-			el.addEventListener('cbi-dropdown-change', function() {
-				var ul = el.querySelector('ul');
-				if (!ul) return;
-				var selLis = ul.querySelectorAll('li[data-value][selected]');
-				var curSet = {};
-				for (var j = 0; j < selLis.length; j++) {
-					curSet[selLis[j].getAttribute('data-value')] = true;
-				}
-				ordered = ordered.filter(function(v) { return !!curSet[v]; });
-				for (var k = 0; k < selLis.length; k++) {
-					var val = selLis[k].getAttribute('data-value');
-					if (ordered.indexOf(val) === -1) ordered.push(val);
-				}
-
-				var byVal = {};
-				var allLis = ul.querySelectorAll('li[data-value]');
-				for (var a = 0; a < allLis.length; a++) {
-					byVal[allLis[a].getAttribute('data-value')] = allLis[a];
-				}
-				var finalOrder = ordered.slice();
-				for (var b = 0; b < nodeNames.length; b++) {
-					if (finalOrder.indexOf(nodeNames[b]) === -1) finalOrder.push(nodeNames[b]);
-				}
-				for (var c = 0; c < finalOrder.length; c++) {
-					var li = byVal[finalOrder[c]];
-					if (li) ul.appendChild(li);
-				}
-			});
-			return el;
-		};
-
-		o = s.taboption('failover', form.Value, 'auto_switch_loss', '丢包触发阈值 (%)');
-		o.depends('auto_switch', '1');
-		o.datatype = 'range(1,100)';
-		o.default = '15';
-		o.placeholder = '15';
-		o.rmempty = false;
-
-		o = s.taboption('failover', form.Value, 'auto_switch_rtt', '延迟触发阈值 (ms)');
-		o.depends('auto_switch', '1');
-		o.datatype = 'range(50,5000)';
-		o.default = '300';
-		o.placeholder = '300';
-		o.rmempty = false;
-
-		o = s.taboption('failover', form.Flag, 'auto_failback', '主节点恢复后自动切回');
-		o.depends('auto_switch', '1');
-		o.default = '1';
-		o.rmempty = false;
-		o.description = '当前运行在备用节点时，若默认主出口或分流通道主节点恢复健康，自动无缝切回主节点。';
 
 		o = s.taboption('transport', form.Value, 'paths', '并发路径'); o.datatype = 'range(1,16)'; o.default = '4'; o.rmempty = false;
 		o = s.taboption('transport', form.ListValue, 'transport', '传输模式');

@@ -15,7 +15,6 @@ ssh -o StrictHostKeyChecking=accept-new "$TARGET" '
   [ -f /tmp/yamabiko.cfg.bak ] && mv /tmp/yamabiko.cfg.bak /etc/config/yamabiko
   rm -f /tmp/luci-app-yamabiko.tar.gz
   chmod 755 /etc/init.d/yamabiko \
-            /usr/bin/yamabiko-watchdog \
             /usr/libexec/yamabiko-update \
             /usr/libexec/rpcd/luci.yamabiko
   chmod 600 /etc/config/yamabiko

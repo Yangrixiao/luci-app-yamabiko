@@ -47,7 +47,6 @@ jobs:
       - name: Syntax checks
         run: |
           sh -n files/etc/init.d/yamabiko
-          sh -n files/usr/bin/yamabiko-watchdog
           sh -n files/usr/libexec/yamabiko-update
           sh -n files/usr/libexec/rpcd/luci.yamabiko
           python3 -m json.tool files/usr/share/luci/menu.d/luci-app-yamabiko.json >/dev/null

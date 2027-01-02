@@ -21,7 +21,6 @@ cp -a "$ROOT_DIR/files/." "$STAGE/data/"
 chmod 755 \
   "$STAGE/data/etc/init.d/yamabiko" \
   "$STAGE/data/etc/uci-defaults/40_luci-yamabiko" \
-  "$STAGE/data/usr/bin/yamabiko-watchdog" \
   "$STAGE/data/usr/libexec/yamabiko-update" \
   "$STAGE/data/usr/libexec/rpcd/luci.yamabiko"
 chmod 600 "$STAGE/data/etc/config/yamabiko"

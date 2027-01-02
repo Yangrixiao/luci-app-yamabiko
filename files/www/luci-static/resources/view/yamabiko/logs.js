@@ -29,7 +29,7 @@ return view.extend({
 		var filterInput = E('input', {
 			'type': 'text',
 			'class': 'cbi-input-text',
-			'placeholder': '关键字过滤（如 akt / watchdog / streams）',
+			'placeholder': '关键字过滤（如 akh / streams / names）',
 			'style': 'width:260px;margin-right:8px;'
 		});
 
@@ -91,7 +91,7 @@ return view.extend({
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, 'Yamabiko 运行日志'),
-			E('div', { 'class': 'cbi-map-descr' }, '实时查看路由器系统日志中的 yamabiko、tsubasa、yamabiko-watchdog 与核心更新记录。'),
+			E('div', { 'class': 'cbi-map-descr' }, '实时查看路由器系统日志中的 yamabiko、tsubasa 与核心更新记录。'),
 			E('div', { 'class': 'cbi-section', 'style': 'padding:14px 16px;' }, [
 				E('div', { 'style': 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;' }, [
 					linesSelect,
